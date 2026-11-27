@@ -363,6 +363,15 @@ var builtins_baseio = map[string]*env.Builtin{
 		},
 	},
 
+	"rye-runtime//Args\\strings?": {
+		Effect: env.EffInput,
+		Argsn:  0,
+		Doc:    "Returns application arguments as a block of unchanged strings, preserving numeric spelling and argument boundaries.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			return ps.CommandLineArgsBlock()
+		},
+	},
+
 	// rye-runtime//Args\\raw?
 	// Summary: Returns raw command line arguments joined as a single string.
 	// Args: separator (ignored currently; kept for future parity) – pass _
@@ -374,11 +383,7 @@ var builtins_baseio = map[string]*env.Builtin{
 		Argsn:  1,
 		Doc:    "Returns raw command line arguments joined as a single string.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			firstArg := ryeFirstArgIdx(ps)
-			if len(os.Args) > firstArg {
-				return *env.NewString(strings.Join(os.Args[firstArg:], " "))
-			}
-			return *env.NewString("")
+			return *env.NewString(strings.Join(ps.CommandLineArgs(), " "))
 		},
 	},
 
@@ -859,20 +864,8 @@ var builtins_baseio = map[string]*env.Builtin{
 // Private helpers shared by the args builtins
 // ---------------------------------------------------------------------------
 
-func ryeFirstArgIdx(ps *env.ProgramState) int {
-	if ps.Embedded {
-		return 1
-	}
-	return 2
-}
-
 func ryeItselfArgsParsed(ps *env.ProgramState) env.Object {
-	firstArg := ryeFirstArgIdx(ps)
-	if firstArg >= len(os.Args) {
-		return *env.NewBlock(*env.NewTSeries([]env.Object{}))
-	}
-
-	args := os.Args[firstArg:]
+	args := ps.CommandLineArgs()
 	lst := make([]env.Object, len(args))
 
 	intRe := regexp.MustCompile("^[+-]?[0-9]+$")

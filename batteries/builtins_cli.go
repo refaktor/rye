@@ -5,8 +5,6 @@ package batteries
 
 import (
 	"fmt"
-	"os"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -38,6 +36,7 @@ type ArgSpec struct {
 
 // SubcommandSpec holds the specification for a subcommand
 type SubcommandSpec struct {
+	Rules           cliRules
 	RequiresCommand bool
 	Name            string
 	Args            []ArgSpec
@@ -47,6 +46,7 @@ type SubcommandSpec struct {
 
 // CLISpec holds the complete CLI specification
 type CLISpec struct {
+	Rules           cliRules
 	RequiresCommand bool
 	ValueStop       string
 	GlobalArgs      []ArgSpec
@@ -135,6 +135,10 @@ func CLI_ParseSpec(es *env.ProgramState, specBlock env.Block) (*CLISpec, error) 
 					return nil, fmt.Errorf("value-stop requires a nonempty string")
 				}
 				spec.ValueStop = stop.Value
+			} else if wordName == "exclusive" || wordName == "validate" {
+				if err := parseCLIRule(es, &ser, wordName, &spec.Rules); err != nil {
+					return nil, err
+				}
 			} else if wordName == "requires-args" {
 				spec.RequiresArgs = true
 			} else {
@@ -163,6 +167,9 @@ func CLI_ParseSpec(es *env.ProgramState, specBlock env.Block) (*CLISpec, error) 
 		}
 	}
 
+	if err := checkCLIRuleNames(spec.Rules, spec.GlobalArgs, spec.Subcommands); err != nil {
+		return nil, err
+	}
 	return spec, nil
 }
 
@@ -203,7 +210,7 @@ func parseArgSpec(es *env.ProgramState, ser *env.TSeries, flagword env.Flagword)
 			return spec, nil
 		case env.Word:
 			wordName := es.Idx.GetWord(next.Index)
-			if wordName == "subcommand" || wordName == "value-stop" {
+			if wordName == "subcommand" || wordName == "value-stop" || wordName == "exclusive" || wordName == "validate" {
 				return spec, nil
 			}
 		case env.Setword:
@@ -342,7 +349,7 @@ func parsePositionalSpec(es *env.ProgramState, ser *env.TSeries, name string) (*
 			return spec, nil
 		case env.Word:
 			wordName := es.Idx.GetWord(next.Index)
-			if wordName == "subcommand" || wordName == "value-stop" {
+			if wordName == "subcommand" || wordName == "value-stop" || wordName == "exclusive" || wordName == "validate" {
 				return spec, nil
 			}
 		case env.Setword:
@@ -481,6 +488,10 @@ func parseSubcommands(es *env.ProgramState, block env.Block) (map[string]*Subcom
 						return nil, err
 					}
 					subSpec.Subcommands = nestedSubcommands
+				} else if wordName == "exclusive" || wordName == "validate" {
+					if err := parseCLIRule(es, &subSer, wordName, &subSpec.Rules); err != nil {
+						return nil, err
+					}
 				} else if wordName == "doc" {
 					// Subcommand documentation
 					if subSer.Pos() < subSer.Len() {
@@ -530,7 +541,7 @@ func stringFlagMatches(flagStr string, spec *ArgSpec) bool {
 	if strings.HasPrefix(flagStr, "--") {
 		// Long flag
 		longName := strings.TrimPrefix(flagStr, "--")
-		return spec.LongFlag == longName
+		return spec.LongFlag != "" && spec.LongFlag == longName
 	} else if strings.HasPrefix(flagStr, "-") && len(flagStr) > 1 {
 		// Short flag
 		shortName := strings.TrimPrefix(flagStr, "-")
@@ -772,6 +783,8 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 		Positional:  make([]env.Object, 0),
 	}
 	errors := make(map[string]env.Object)
+	supplied := make(map[string]bool)
+	rules := []cliRules{spec.Rules}
 
 	// Initialize defaults for global args
 	for _, argSpec := range spec.GlobalArgs {
@@ -830,6 +843,7 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 		if cmdName, ok := isSubcommandWord(obj, currentSubcommands, es); ok {
 			result.CommandPath = append(result.CommandPath, cmdName)
 			subCmd := currentSubcommands[cmdName]
+			rules = append(rules, subCmd.Rules)
 
 			// Merge subcommand args with active specs
 			activeSpecs = append(activeSpecs, subCmd.Args...)
@@ -888,6 +902,7 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 				continue
 			}
 
+			supplied[flagSpec.Name] = true
 			if flagSpec.IsFlag {
 				value := *env.NewBoolean(true)
 				if err := validateWithCheck(es, value, flagSpec); err != nil {
@@ -1013,6 +1028,9 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 		return result, errors
 	}
 
+	if validationErrors := validateCLIResult(es, result, rules, supplied); len(validationErrors) > 0 {
+		return result, validationErrors
+	}
 	return result, nil
 }
 
@@ -1086,7 +1104,8 @@ func generateHelpText(es *env.ProgramState, spec *CLISpec, cmdPath []string) str
 
 	// Get the relevant subcommand spec if we have a path
 	var activeSubcommands map[string]*SubcommandSpec
-	var activeArgs []ArgSpec
+	activeArgs := append([]ArgSpec(nil), spec.GlobalArgs...)
+	activeRules := []cliRules{spec.Rules}
 	requiresCommand := spec.RequiresCommand
 
 	if len(cmdPath) > 0 {
@@ -1096,17 +1115,17 @@ func generateHelpText(es *env.ProgramState, spec *CLISpec, cmdPath []string) str
 		for _, cmd := range cmdPath {
 			if sub, exists := currentSubs[cmd]; exists {
 				currentSpec = sub
+				activeArgs = append(activeArgs, sub.Args...)
+				activeRules = append(activeRules, sub.Rules)
 				currentSubs = sub.Subcommands
 			}
 		}
 		if currentSpec != nil {
 			activeSubcommands = currentSpec.Subcommands
 			requiresCommand = currentSpec.RequiresCommand
-			activeArgs = append(spec.GlobalArgs, currentSpec.Args...)
 		}
 	} else {
 		activeSubcommands = spec.Subcommands
-		activeArgs = spec.GlobalArgs
 	}
 
 	// Add subcommand indicator if there are subcommands
@@ -1181,7 +1200,8 @@ func generateHelpText(es *env.ProgramState, spec *CLISpec, cmdPath []string) str
 				flagStr = fmt.Sprintf("%s %s", flagStr, placeholder)
 			}
 
-			// Pad to align descriptions
+			// Always separate long signatures from their descriptions.
+			flagStr += "  "
 			for len(flagStr) < 28 {
 				flagStr += " "
 			}
@@ -1244,6 +1264,24 @@ func generateHelpText(es *env.ProgramState, spec *CLISpec, cmdPath []string) str
 		sb.WriteString(fmt.Sprintf("\nRun '%s <command> --help' for more information on a command.\n", programName))
 	}
 
+	for _, rules := range activeRules {
+		for _, group := range rules.exclusive {
+			labels := make([]string, 0, len(group))
+			for _, name := range group {
+				for _, arg := range activeArgs {
+					if arg.Name == name && !arg.IsPositional {
+						label := "--" + arg.LongFlag
+						if arg.LongFlag == "" {
+							label = "-" + arg.ShortFlag
+						}
+						labels = append(labels, label)
+						break
+					}
+				}
+			}
+			fmt.Fprintf(&sb, "\nMutually exclusive: %s\n", strings.Join(labels, ", "))
+		}
+	}
 	if spec.ValueStop != "" {
 		fmt.Fprintf(&sb, "\nUse %q to end an option's value list before the command.\n", spec.ValueStop)
 	}
@@ -1266,7 +1304,7 @@ func formatParseErrors(errors map[string]env.Object) string {
 
 		// Format the flag name nicely
 		flagName := name
-		if name != "command" && !strings.HasPrefix(name, "argument[") && !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "_") {
+		if name != "command" && !strings.HasPrefix(name, "validation[") && !strings.HasPrefix(name, "argument[") && !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "_") {
 			flagName = "--" + name
 		}
 
@@ -1397,34 +1435,7 @@ func BuiParseArgsFull(es *env.ProgramState, args env.Object, specBlock env.Objec
 }
 
 func ryeItselfArgsForCLI(ps *env.ProgramState) env.Object {
-	firstArg := 2
-	if ps.Embedded {
-		firstArg = 1
-	}
-	if firstArg >= len(os.Args) {
-		return *env.NewBlock(*env.NewTSeries([]env.Object{}))
-	}
-
-	args := os.Args[firstArg:]
-	lst := make([]env.Object, len(args))
-	intRe := regexp.MustCompile("^[+-]?[0-9]+$")
-	floatRe := regexp.MustCompile("^[+-]?[0-9]*\\.[0-9]+$")
-	for i, arg := range args {
-		if intRe.MatchString(arg) {
-			if num, err := strconv.ParseInt(arg, 10, 64); err == nil {
-				lst[i] = *env.NewInteger(num)
-				continue
-			}
-		}
-		if floatRe.MatchString(arg) {
-			if num, err := strconv.ParseFloat(arg, 64); err == nil {
-				lst[i] = *env.NewDecimal(num)
-				continue
-			}
-		}
-		lst[i] = *env.NewString(arg)
-	}
-	return *env.NewBlock(*env.NewTSeries(lst))
+	return ps.CommandLineArgsBlock()
 }
 
 var Builtins_cli = map[string]*env.Builtin{
