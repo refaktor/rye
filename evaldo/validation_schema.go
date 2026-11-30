@@ -15,6 +15,7 @@ import (
 type validationRule struct {
 	name     string
 	value    env.Object
+	allowed  []env.Object        // one-of literals
 	child    *validationSchema   // can nest into new schema
 	children []*validationSchema // alternatives
 	message  string
@@ -122,6 +123,23 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 				return nil, fmt.Errorf("unknown type for is: %s", typeName)
 			}
 			rule.value = env.Integer{Value: int64(typeCode)}
+		case "one-of":
+			if ser.Pos() >= ser.Len() {
+				return nil, fmt.Errorf("one-of requires a non-empty block of allowed values")
+			}
+			allowedBlock, ok := ser.Pop().(env.Block)
+			if !ok {
+				return nil, fmt.Errorf("one-of requires a block of allowed values")
+			}
+			allowed, ok := validationItems(allowedBlock)
+			if !ok || len(allowed) == 0 {
+				return nil, fmt.Errorf("one-of requires a non-empty block of allowed values")
+			}
+			rule.allowed = allowed
+			if text, ok := ser.Peek().(env.String); ok {
+				rule.message = text.Value
+				ser.Pop()
+			}
 		case "optional", "optional-empty":
 			if ser.Pos() >= ser.Len() {
 				return nil, fmt.Errorf("%s requires a default or type", rule.name)
@@ -366,6 +384,27 @@ func validationIsEmpty(value env.Object) bool {
 	return false
 }
 
+// validationLiteralEqual compares one-of literals. Words and tagwords name the
+// same literal; all other values use their normal Rye equality.
+func validationLiteralEqual(a, b env.Object) bool {
+	aIndex, aIsWord := validationWordIndex(a)
+	bIndex, bIsWord := validationWordIndex(b)
+	if aIsWord && bIsWord {
+		return aIndex == bIndex
+	}
+	return a.Equal(b)
+}
+
+func validationWordIndex(value env.Object) (int, bool) {
+	switch v := value.(type) {
+	case env.Word:
+		return v.Index, true
+	case env.Tagword:
+		return v.Index, true
+	}
+	return 0, false
+}
+
 // validationSchemaBlock resolves a literal schema block or a word whose value is
 // a block. It deliberately does not evaluate arbitrary Rye expressions while
 // compiling a schema.
@@ -584,6 +623,31 @@ func applyValidationRules(es *env.ProgramState, value env.Object, rules []valida
 			expected := env.Type(rule.value.(env.Integer).Value)
 			if value.Type() != expected {
 				validationFailure(errors, path, fmt.Sprintf("expected %s, got %s", validationTypeName(expected), validationTypeName(value.Type())))
+				return value
+			}
+			continue
+		case "one-of":
+			if value == nil || validationIsEmpty(value) {
+				validationFailure(errors, path, "missing value")
+				return value
+			}
+			matched := false
+			for _, allowed := range rule.allowed {
+				if validationLiteralEqual(value, allowed) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				message := rule.message
+				if message == "" {
+					values := make([]string, len(rule.allowed))
+					for i, allowed := range rule.allowed {
+						values[i] = allowed.Print(*es.Idx)
+					}
+					message = "must be one of " + strings.Join(values, ", ")
+				}
+				validationFailure(errors, path, message)
 				return value
 			}
 			continue

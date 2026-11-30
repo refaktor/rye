@@ -687,6 +687,9 @@ func effectiveType(val Object) Type {
 	return val.Type()
 }
 
+// EffectiveType returns the type a value contributes to variable constancy.
+func EffectiveType(val Object) Type { return effectiveType(val) }
+
 func assignmentTypesCompatible(existing Object, next Object) bool {
 	return effectiveType(existing) == effectiveType(next)
 }

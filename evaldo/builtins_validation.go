@@ -643,6 +643,9 @@ var Builtins_validation = map[string]*env.Builtin{
 	// equal { validate "37" { string } } "37"
 	// equal { validate "abc" { alternatives { { is integer } { is string } } } } "abc"
 	// equal { validate 42 { alternatives { { is integer } { is string } } } } 42
+	// equal { validate "apple" { one-of { "apple" "orange" "banana" } } } "apple"
+	// error { validate "pear" { one-of { "apple" "orange" "banana" } } }
+	// equal { validate dict { fruit: "orange" } { fruit: required one-of { "apple" "orange" "banana" } } } dict { fruit: "orange" }
 	// equal { validate { 1 2 } { collection min-count 2 max-count 2 } } { 1 2 }
 	// error { validate { 1 } { collection min-count 2 } }
 	// equal { validate list [ dict { city: "X" } ] { each { schema { city: required string } } } } list [ dict { city: "X" } ]
