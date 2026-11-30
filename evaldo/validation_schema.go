@@ -27,8 +27,11 @@ type validationField struct {
 
 // Schema has many fields (for named values (K-V) and fields have rules) or just straight up rules (for direct values)
 type validationSchema struct {
-	fields []validationField
-	rules  []validationRule
+	fields        []validationField
+	rules         []validationRule
+	ownFields     bool
+	rejectUnknown bool
+	validators    []validationRule
 }
 
 func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema, error) {
@@ -56,6 +59,12 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 		}
 		rule := validationRule{name: es.Idx.GetWord(word.Index)}
 		switch rule.name {
+		case "own-fields":
+			schema.ownFields = true
+			continue
+		case "reject-unknown":
+			schema.rejectUnknown = true
+			continue
 		case "required", "integer", "decimal", "string", "boolean", "email", "date", "block", "list", "collection", "uri", "word", "function", "context":
 		// declares optionality, and default value
 		case "optional":
@@ -112,7 +121,7 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 				return nil, err
 			}
 		// provides custom check or calc (mapping of value)
-		case "check", "calc":
+		case "check", "calc", "validate":
 			if ser.Pos() >= ser.Len() {
 				return nil, fmt.Errorf("%s requires a block", rule.name)
 			}
@@ -129,7 +138,7 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 				return nil, fmt.Errorf("%s requires a block", rule.name)
 			}
 			rule.value = value
-			if rule.name == "check" && rule.message == "" {
+			if (rule.name == "check" || rule.name == "validate") && rule.message == "" {
 				if text, ok := ser.Peek().(env.String); ok {
 					rule.message = text.Value
 					ser.Pop()
@@ -138,12 +147,20 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 		default:
 			return nil, fmt.Errorf("unknown validation rule: %s", rule.name)
 		}
-		*target = append(*target, rule)
+		if rule.name == "validate" {
+			schema.validators = append(schema.validators, rule)
+		} else {
+			*target = append(*target, rule)
+		}
 	}
-	if len(schema.fields) > 0 && len(schema.rules) > 0 {
+	if schema.isRecord() && len(schema.rules) > 0 {
 		return nil, fmt.Errorf("value rules cannot precede record fields")
 	}
 	return schema, nil
+}
+
+func (schema *validationSchema) isRecord() bool {
+	return len(schema.fields) > 0 || schema.ownFields || schema.rejectUnknown || len(schema.validators) > 0
 }
 
 func validationItems(value env.Object) ([]env.Object, bool) {
@@ -211,7 +228,8 @@ func runValidationBlock(es *env.ProgramState, block env.Block, value env.Object)
 
 func applyValidation(es *env.ProgramState, value env.Object, schema *validationSchema, path string, errors map[string]env.Object) env.Object {
 	// if there are field we expect keyed value (dict, context)
-	if len(schema.fields) > 0 {
+	if schema.isRecord() {
+		before := len(errors)
 		var data map[string]any
 		var context *env.RyeCtx
 		// can apply on dicts and contexts
@@ -224,6 +242,31 @@ func applyValidation(es *env.ProgramState, value env.Object, schema *validationS
 			validationFailure(errors, path, "expected dictionary or context")
 			return value
 		}
+		// Unknown-key policy applies only to local keys, not parent helpers.
+		own := map[int]env.Object{}
+		if context != nil {
+			own = context.GetState()
+		}
+		if schema.rejectUnknown {
+			known := map[string]bool{}
+			for _, field := range schema.fields {
+				known[field.name] = true
+			}
+			if context != nil {
+				for index := range own {
+					name := es.Idx.GetWord(index)
+					if !known[name] {
+						validationFailure(errors, validationPath(path, name), "unknown field")
+					}
+				}
+			} else {
+				for name := range data {
+					if !known[name] {
+						validationFailure(errors, validationPath(path, name), "unknown field")
+					}
+				}
+			}
+		}
 		output := map[string]any{}
 		var resultCtx *env.RyeCtx
 		if context != nil {
@@ -232,7 +275,11 @@ func applyValidation(es *env.ProgramState, value env.Object, schema *validationS
 		for _, field := range schema.fields {
 			var input env.Object
 			if context != nil {
-				input, _ = context.Get(field.index)
+				if schema.ownFields {
+					input = own[field.index]
+				} else {
+					input, _ = context.Get(field.index)
+				}
 			} else {
 				input = env.ToRyeValue(data[field.name])
 			}
@@ -245,10 +292,32 @@ func applyValidation(es *env.ProgramState, value env.Object, schema *validationS
 				output[field.name] = result
 			}
 		}
+		var normalized env.Object = *env.NewDict(output)
 		if resultCtx != nil {
-			return resultCtx
+			normalized = resultCtx
 		}
-		return *env.NewDict(output)
+		if len(errors) == before {
+			for i, rule := range schema.validators {
+				result, failed := runValidationBlock(es, rule.value.(env.Block), normalized)
+				valid := false
+				if !failed {
+					switch v := result.(type) {
+					case env.Boolean:
+						valid = v.Value
+					case env.Integer:
+						valid = v.Value > 0
+					}
+				}
+				if !valid {
+					message := rule.message
+					if message == "" {
+						message = "record validation failed"
+					}
+					validationFailure(errors, validationPath(path, fmt.Sprintf("validation[%d]", i+1)), message)
+				}
+			}
+		}
+		return normalized
 	}
 	// for non-keyed specma (part apply rules directly)
 	return applyValidationRules(es, value, schema.rules, path, errors)
