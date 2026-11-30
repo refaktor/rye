@@ -5,8 +5,6 @@ package batteries
 
 import (
 	"fmt"
-	"os"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -16,6 +14,10 @@ import (
 
 // ArgSpec holds the specification for a single argument
 type ArgSpec struct {
+	HasNargs     bool
+	MinValues    int
+	MaxValues    int // -1 means unbounded
+	IsGroups     bool
 	Name         string     // Name for the result (from flagword long name or setword)
 	ShortFlag    string     // Short flag name (e.g., "v")
 	LongFlag     string     // Long flag name (e.g., "verbose")
@@ -34,19 +36,24 @@ type ArgSpec struct {
 
 // SubcommandSpec holds the specification for a subcommand
 type SubcommandSpec struct {
-	Name        string
-	Args        []ArgSpec
-	Subcommands map[string]*SubcommandSpec // Nested subcommands
-	Doc         string                     // Documentation for subcommand
+	Rules           cliRules
+	RequiresCommand bool
+	Name            string
+	Args            []ArgSpec
+	Subcommands     map[string]*SubcommandSpec // Nested subcommands
+	Doc             string                     // Documentation for subcommand
 }
 
 // CLISpec holds the complete CLI specification
 type CLISpec struct {
-	GlobalArgs   []ArgSpec
-	Subcommands  map[string]*SubcommandSpec
-	ProgramName  string // Optional program name for help
-	ProgramDoc   string // Optional program description for help
-	RequiresArgs bool   // Optional when some flags must be set or else help is shown
+	Rules           cliRules
+	RequiresCommand bool
+	ValueStop       string
+	GlobalArgs      []ArgSpec
+	Subcommands     map[string]*SubcommandSpec
+	ProgramName     string // Optional program name for help
+	ProgramDoc      string // Optional program description for help
+	RequiresArgs    bool   // Optional when some flags must be set or else help is shown
 }
 
 // ParsedArgs holds the result of parsing
@@ -88,7 +95,11 @@ func CLI_ParseSpec(es *env.ProgramState, specBlock env.Block) (*CLISpec, error) 
 		case env.Word:
 			wordName := es.Idx.GetWord(item.Index)
 			if wordName == "subcommand" {
-				// Parse subcommand block
+				// An optional 'required' modifier applies to this command level.
+				if word, ok := ser.Peek().(env.Word); ok && es.Idx.GetWord(word.Index) == "required" {
+					ser.Pop()
+					spec.RequiresCommand = true
+				}
 				if ser.Pos() >= ser.Len() {
 					return nil, fmt.Errorf("expected block after 'subcommand'")
 				}
@@ -114,6 +125,19 @@ func CLI_ParseSpec(es *env.ProgramState, specBlock env.Block) (*CLISpec, error) 
 					if str, ok := ser.Pop().(env.String); ok {
 						spec.ProgramDoc = str.Value
 					}
+				}
+			} else if wordName == "value-stop" {
+				if ser.Pos() >= ser.Len() {
+					return nil, fmt.Errorf("expected string after value-stop")
+				}
+				stop, ok := ser.Pop().(env.String)
+				if !ok || stop.Value == "" {
+					return nil, fmt.Errorf("value-stop requires a nonempty string")
+				}
+				spec.ValueStop = stop.Value
+			} else if wordName == "exclusive" || wordName == "validate" {
+				if err := parseCLIRule(es, &ser, wordName, &spec.Rules); err != nil {
+					return nil, err
 				}
 			} else if wordName == "requires-args" {
 				spec.RequiresArgs = true
@@ -143,11 +167,24 @@ func CLI_ParseSpec(es *env.ProgramState, specBlock env.Block) (*CLISpec, error) 
 		}
 	}
 
+	if err := checkCLIRuleNames(spec.Rules, spec.GlobalArgs, spec.Subcommands); err != nil {
+		return nil, err
+	}
 	return spec, nil
 }
 
 // parseArgSpec parses a single argument specification
-func parseArgSpec(es *env.ProgramState, ser *env.TSeries, flagword env.Flagword) (*ArgSpec, error) {
+func parseArgSpec(es *env.ProgramState, ser *env.TSeries, flagword env.Flagword) (result *ArgSpec, err error) {
+	defer func() {
+		if err == nil && result != nil {
+			if result.IsGroups && result.IsList {
+				err = fmt.Errorf("list and groups are mutually exclusive")
+			}
+			if result.IsFlag && (result.HasNargs || result.IsGroups) {
+				err = fmt.Errorf("flag cannot use nargs or groups")
+			}
+		}
+	}()
 	spec := &ArgSpec{
 		ShortFlag: flagword.GetShortName(*es.Idx),
 		LongFlag:  flagword.GetLongName(*es.Idx),
@@ -167,13 +204,13 @@ func parseArgSpec(es *env.ProgramState, ser *env.TSeries, flagword env.Flagword)
 	for ser.Pos() < ser.Len() {
 		nextObj := ser.Peek()
 
-		// Stop if we hit another flagword, word starting with _, or subcommand
+		// Stop at the next argument or top-level declaration
 		switch next := nextObj.(type) {
 		case env.Flagword:
 			return spec, nil
 		case env.Word:
 			wordName := es.Idx.GetWord(next.Index)
-			if wordName == "subcommand" {
+			if wordName == "subcommand" || wordName == "value-stop" || wordName == "exclusive" || wordName == "validate" {
 				return spec, nil
 			}
 		case env.Setword:
@@ -235,6 +272,31 @@ func parseArgSpec(es *env.ProgramState, ser *env.TSeries, flagword env.Flagword)
 				}
 			case "list":
 				spec.IsList = true
+			case "groups":
+				spec.IsGroups = true
+			case "nargs":
+				if ser.Pos() >= ser.Len() {
+					return nil, fmt.Errorf("nargs requires some, any, or a positive integer")
+				}
+				spec.HasNargs = true
+				switch n := ser.Pop().(type) {
+				case env.Word:
+					switch es.Idx.GetWord(n.Index) {
+					case "some":
+						spec.MinValues, spec.MaxValues = 1, -1
+					case "any":
+						spec.MinValues, spec.MaxValues = 0, -1
+					default:
+						return nil, fmt.Errorf("invalid nargs keyword")
+					}
+				case env.Integer:
+					if n.Value <= 0 || int64(int(n.Value)) != n.Value {
+						return nil, fmt.Errorf("nargs count must be positive")
+					}
+					spec.MinValues, spec.MaxValues = int(n.Value), int(n.Value)
+				default:
+					return nil, fmt.Errorf("invalid nargs value")
+				}
 			case "check":
 				// Get the check block and optional error message
 				// Syntax: check { block } "error message"
@@ -287,7 +349,7 @@ func parsePositionalSpec(es *env.ProgramState, ser *env.TSeries, name string) (*
 			return spec, nil
 		case env.Word:
 			wordName := es.Idx.GetWord(next.Index)
-			if wordName == "subcommand" {
+			if wordName == "subcommand" || wordName == "value-stop" || wordName == "exclusive" || wordName == "validate" {
 				return spec, nil
 			}
 		case env.Setword:
@@ -410,6 +472,10 @@ func parseSubcommands(es *env.ProgramState, block env.Block) (map[string]*Subcom
 				wordName := es.Idx.GetWord(item.Index)
 				if wordName == "subcommand" {
 					// Nested subcommand - recursive parsing
+					if word, ok := subSer.Peek().(env.Word); ok && es.Idx.GetWord(word.Index) == "required" {
+						subSer.Pop()
+						subSpec.RequiresCommand = true
+					}
 					if subSer.Pos() >= subSer.Len() {
 						return nil, fmt.Errorf("expected block after nested 'subcommand' in '%s'", cmdName)
 					}
@@ -422,6 +488,10 @@ func parseSubcommands(es *env.ProgramState, block env.Block) (map[string]*Subcom
 						return nil, err
 					}
 					subSpec.Subcommands = nestedSubcommands
+				} else if wordName == "exclusive" || wordName == "validate" {
+					if err := parseCLIRule(es, &subSer, wordName, &subSpec.Rules); err != nil {
+						return nil, err
+					}
 				} else if wordName == "doc" {
 					// Subcommand documentation
 					if subSer.Pos() < subSer.Len() {
@@ -442,8 +512,8 @@ func parseSubcommands(es *env.ProgramState, block env.Block) (map[string]*Subcom
 				subSpec.Args = append(subSpec.Args, *argSpec)
 			}
 
-			subcommands[cmdName] = subSpec
 		}
+		subcommands[cmdName] = subSpec
 	}
 
 	return subcommands, nil
@@ -471,7 +541,7 @@ func stringFlagMatches(flagStr string, spec *ArgSpec) bool {
 	if strings.HasPrefix(flagStr, "--") {
 		// Long flag
 		longName := strings.TrimPrefix(flagStr, "--")
-		return spec.LongFlag == longName
+		return spec.LongFlag != "" && spec.LongFlag == longName
 	} else if strings.HasPrefix(flagStr, "-") && len(flagStr) > 1 {
 		// Short flag
 		shortName := strings.TrimPrefix(flagStr, "-")
@@ -665,6 +735,46 @@ func isSubcommandWord(obj env.Object, subcommands map[string]*SubcommandSpec, es
 	return "", false
 }
 
+func cliValueStop(obj env.Object, stop string) bool {
+	s, ok := obj.(env.String)
+	return ok && stop != "" && s.Value == stop
+}
+
+// consumeCLIOption is shared by command discovery and parsing. It never validates
+// or executes actions. Explicit nargs options return an occurrence collection.
+func consumeCLIOption(args []env.Object, start int, spec *ArgSpec, stop string) ([]env.Object, int, error) {
+	min, max := 1, 1
+	if spec.HasNargs {
+		min, max = spec.MinValues, spec.MaxValues
+	}
+	i := start + 1
+	values := []env.Object{}
+	for i < len(args) && (max < 0 || len(values) < max) {
+		if spec.HasNargs {
+			if max < 0 && cliValueStop(args[i], stop) {
+				i++
+				break
+			}
+			if isFlag(args[i]) {
+				// Negative numbers are values, not option boundaries.
+				s, ok := args[i].(env.String)
+				if !ok {
+					break
+				}
+				if _, err := strconv.ParseFloat(s.Value, 64); err != nil {
+					break
+				}
+			}
+		}
+		values = append(values, args[i])
+		i++
+	}
+	if len(values) < min {
+		return values, i, fmt.Errorf("requires at least %d value(s)", min)
+	}
+	return values, i, nil
+}
+
 // CLI_ParseArgs parses command line arguments (as Rye values) according to the spec
 func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*ParsedArgs, map[string]env.Object) {
 	result := &ParsedArgs{
@@ -673,11 +783,13 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 		Positional:  make([]env.Object, 0),
 	}
 	errors := make(map[string]env.Object)
+	supplied := make(map[string]bool)
+	rules := []cliRules{spec.Rules}
 
 	// Initialize defaults for global args
 	for _, argSpec := range spec.GlobalArgs {
 		if !argSpec.IsPositional {
-			if argSpec.IsList {
+			if argSpec.IsList || argSpec.IsGroups || argSpec.HasNargs {
 				result.Values[argSpec.Name] = *env.NewList(make([]any, 0))
 			} else {
 				result.Values[argSpec.Name] = argSpec.Default
@@ -694,19 +806,33 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 	}
 
 	// Track active specs and current subcommands
-	activeSpecs := spec.GlobalArgs
+	activeSpecs := append([]ArgSpec(nil), spec.GlobalArgs...)
 	currentSubcommands := spec.Subcommands
+	requiresCommand := spec.RequiresCommand
 
 	// Process args, looking for subcommands at each level
 	i := 0
 	for i < len(argsList) && len(currentSubcommands) > 0 {
 		obj := argsList[i]
+		if cliValueStop(obj, spec.ValueStop) {
+			i++
+			continue
+		}
 
 		// Skip flags and their values
 		if isFlag(obj) {
 			flagSpec := findFlagSpec(activeSpecs, obj, es.Idx)
-			if flagSpec != nil && !flagSpec.IsFlag {
-				i += 2 // Skip flag and value
+			if flagSpec == nil {
+				errors[getFlagName(obj, es.Idx)] = *env.NewString("unknown flag before command")
+				return result, errors
+			}
+			if !flagSpec.IsFlag {
+				_, next, err := consumeCLIOption(argsList, i, flagSpec, spec.ValueStop)
+				if err != nil {
+					errors[flagSpec.Name] = *env.NewString(err.Error())
+					return result, errors
+				}
+				i = next
 			} else {
 				i++ // Skip just the flag
 			}
@@ -717,6 +843,7 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 		if cmdName, ok := isSubcommandWord(obj, currentSubcommands, es); ok {
 			result.CommandPath = append(result.CommandPath, cmdName)
 			subCmd := currentSubcommands[cmdName]
+			rules = append(rules, subCmd.Rules)
 
 			// Merge subcommand args with active specs
 			activeSpecs = append(activeSpecs, subCmd.Args...)
@@ -724,7 +851,7 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 			// Initialize subcommand defaults
 			for _, argSpec := range subCmd.Args {
 				if !argSpec.IsPositional {
-					if argSpec.IsList {
+					if argSpec.IsList || argSpec.IsGroups || argSpec.HasNargs {
 						result.Values[argSpec.Name] = *env.NewList(make([]any, 0))
 					} else {
 						result.Values[argSpec.Name] = argSpec.Default
@@ -734,13 +861,23 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 
 			// Move to nested subcommands
 			currentSubcommands = subCmd.Subcommands
+			requiresCommand = subCmd.RequiresCommand
 
 			// Remove this subcommand from args
 			argsList = append(argsList[:i], argsList[i+1:]...)
 			// Don't increment i - we removed an element
 		} else {
-			i++
+			errors["command"] = *env.NewString(fmt.Sprintf("unknown command %s", obj.Print(*es.Idx)))
+			return result, errors
 		}
+	}
+	if requiresCommand {
+		path := strings.Join(result.CommandPath, " ")
+		message := "command required"
+		if path != "" {
+			message = "command required after " + path
+		}
+		errors["command"] = *env.NewString(message)
 	}
 
 	// Set the full command path
@@ -752,6 +889,9 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 	positionalIndex := 0
 	for i := 0; i < len(argsList); i++ {
 		obj := argsList[i]
+		if cliValueStop(obj, spec.ValueStop) {
+			continue
+		}
 
 		if isFlag(obj) {
 			// Find matching spec
@@ -762,6 +902,7 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 				continue
 			}
 
+			supplied[flagSpec.Name] = true
 			if flagSpec.IsFlag {
 				value := *env.NewBoolean(true)
 				if err := validateWithCheck(es, value, flagSpec); err != nil {
@@ -773,34 +914,43 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 					result.actions = append(result.actions, cliAction{*flagSpec.DoBlock, value})
 				}
 			} else {
-				// Option that requires a value
-				if i+1 >= len(argsList) {
-					errors[flagSpec.Name] = *env.NewString("requires a value")
-					continue
-				}
-				i++
-				value := argsList[i]
-
-				// Coerce to expected type
-				coerced, err := coerceToType(value, flagSpec.ValueType, es)
+				raw, next, err := consumeCLIOption(argsList, i, flagSpec, spec.ValueStop)
+				i = next - 1
 				if err != nil {
 					errors[flagSpec.Name] = *env.NewString(err.Error())
 					continue
 				}
-
-				// Run check block if present
-				if err := validateWithCheck(es, coerced, flagSpec); err != nil {
+				values := make([]any, 0, len(raw))
+				for _, value := range raw {
+					var converted env.Object
+					converted, err = coerceToType(value, flagSpec.ValueType, es)
+					if err == nil {
+						err = validateWithCheck(es, converted, flagSpec)
+					}
+					if err != nil {
+						break
+					}
+					values = append(values, converted)
+				}
+				if err != nil {
 					errors[flagSpec.Name] = *env.NewString(err.Error())
 					continue
 				}
-
-				if flagSpec.DoBlock != nil {
-					result.actions = append(result.actions, cliAction{*flagSpec.DoBlock, coerced})
+				var occurrence env.Object = *env.NewList(values)
+				if !flagSpec.HasNargs && !flagSpec.IsGroups {
+					occurrence = values[0].(env.Object)
 				}
-				if flagSpec.IsList {
-					appendToListCli(result.Values, flagSpec.Name, coerced)
+				if flagSpec.DoBlock != nil {
+					result.actions = append(result.actions, cliAction{*flagSpec.DoBlock, occurrence})
+				}
+				if flagSpec.IsGroups {
+					appendToListCli(result.Values, flagSpec.Name, occurrence)
+				} else if flagSpec.IsList {
+					for _, v := range values {
+						appendToListCli(result.Values, flagSpec.Name, v.(env.Object))
+					}
 				} else {
-					result.Values[flagSpec.Name] = coerced
+					result.Values[flagSpec.Name] = occurrence
 				}
 			}
 		} else {
@@ -832,8 +982,8 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 					}
 				}
 			} else {
-				// Extra positional argument
-				result.Positional = append(result.Positional, obj)
+				// Never silently discard arguments outside the declared positional schema.
+				errors[fmt.Sprintf("argument[%d]", i+1)] = *env.NewString(fmt.Sprintf("unexpected positional argument %s", obj.Print(*es.Idx)))
 			}
 		}
 	}
@@ -878,6 +1028,9 @@ func CLI_ParseArgs(es *env.ProgramState, args env.Block, spec *CLISpec) (*Parsed
 		return result, errors
 	}
 
+	if validationErrors := validateCLIResult(es, result, rules, supplied); len(validationErrors) > 0 {
+		return result, validationErrors
+	}
 	return result, nil
 }
 
@@ -924,6 +1077,8 @@ func isDefaultOrEmpty(val env.Object, defaultVal env.Object) bool {
 			return v.Value == def.Value
 		}
 		return v.Value == ""
+	case env.List:
+		return len(v.Data) == 0
 	case env.Void, *env.Void:
 		return true
 	}
@@ -949,7 +1104,9 @@ func generateHelpText(es *env.ProgramState, spec *CLISpec, cmdPath []string) str
 
 	// Get the relevant subcommand spec if we have a path
 	var activeSubcommands map[string]*SubcommandSpec
-	var activeArgs []ArgSpec
+	activeArgs := append([]ArgSpec(nil), spec.GlobalArgs...)
+	activeRules := []cliRules{spec.Rules}
+	requiresCommand := spec.RequiresCommand
 
 	if len(cmdPath) > 0 {
 		// Navigate to the subcommand
@@ -958,21 +1115,26 @@ func generateHelpText(es *env.ProgramState, spec *CLISpec, cmdPath []string) str
 		for _, cmd := range cmdPath {
 			if sub, exists := currentSubs[cmd]; exists {
 				currentSpec = sub
+				activeArgs = append(activeArgs, sub.Args...)
+				activeRules = append(activeRules, sub.Rules)
 				currentSubs = sub.Subcommands
 			}
 		}
 		if currentSpec != nil {
 			activeSubcommands = currentSpec.Subcommands
-			activeArgs = append(spec.GlobalArgs, currentSpec.Args...)
+			requiresCommand = currentSpec.RequiresCommand
 		}
 	} else {
 		activeSubcommands = spec.Subcommands
-		activeArgs = spec.GlobalArgs
 	}
 
 	// Add subcommand indicator if there are subcommands
 	if len(activeSubcommands) > 0 {
-		sb.WriteString(" [command]")
+		if requiresCommand {
+			sb.WriteString(" <command>")
+		} else {
+			sb.WriteString(" [command]")
+		}
 	}
 
 	// Add positional args indicator
@@ -1024,10 +1186,22 @@ func generateHelpText(es *env.ProgramState, spec *CLISpec, cmdPath []string) str
 				if typeName == "ANY" {
 					typeName = "VALUE"
 				}
-				flagStr = fmt.Sprintf("%s %s", flagStr, typeName)
+				placeholder := typeName
+				if arg.HasNargs {
+					if arg.MaxValues < 0 {
+						placeholder = "[" + typeName + " ...]"
+						if arg.MinValues > 0 {
+							placeholder = typeName + " " + placeholder
+						}
+					} else {
+						placeholder = strings.TrimSpace(strings.Repeat(typeName+" ", arg.MaxValues))
+					}
+				}
+				flagStr = fmt.Sprintf("%s %s", flagStr, placeholder)
 			}
 
-			// Pad to align descriptions
+			// Always separate long signatures from their descriptions.
+			flagStr += "  "
 			for len(flagStr) < 28 {
 				flagStr += " "
 			}
@@ -1090,6 +1264,27 @@ func generateHelpText(es *env.ProgramState, spec *CLISpec, cmdPath []string) str
 		sb.WriteString(fmt.Sprintf("\nRun '%s <command> --help' for more information on a command.\n", programName))
 	}
 
+	for _, rules := range activeRules {
+		for _, group := range rules.exclusive {
+			labels := make([]string, 0, len(group))
+			for _, name := range group {
+				for _, arg := range activeArgs {
+					if arg.Name == name && !arg.IsPositional {
+						label := "--" + arg.LongFlag
+						if arg.LongFlag == "" {
+							label = "-" + arg.ShortFlag
+						}
+						labels = append(labels, label)
+						break
+					}
+				}
+			}
+			fmt.Fprintf(&sb, "\nMutually exclusive: %s\n", strings.Join(labels, ", "))
+		}
+	}
+	if spec.ValueStop != "" {
+		fmt.Fprintf(&sb, "\nUse %q to end an option's value list before the command.\n", spec.ValueStop)
+	}
 	return sb.String()
 }
 
@@ -1109,7 +1304,7 @@ func formatParseErrors(errors map[string]env.Object) string {
 
 		// Format the flag name nicely
 		flagName := name
-		if !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "_") {
+		if name != "command" && !strings.HasPrefix(name, "validation[") && !strings.HasPrefix(name, "argument[") && !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "_") {
 			flagName = "--" + name
 		}
 
@@ -1240,34 +1435,7 @@ func BuiParseArgsFull(es *env.ProgramState, args env.Object, specBlock env.Objec
 }
 
 func ryeItselfArgsForCLI(ps *env.ProgramState) env.Object {
-	firstArg := 2
-	if ps.Embedded {
-		firstArg = 1
-	}
-	if firstArg >= len(os.Args) {
-		return *env.NewBlock(*env.NewTSeries([]env.Object{}))
-	}
-
-	args := os.Args[firstArg:]
-	lst := make([]env.Object, len(args))
-	intRe := regexp.MustCompile("^[+-]?[0-9]+$")
-	floatRe := regexp.MustCompile("^[+-]?[0-9]*\\.[0-9]+$")
-	for i, arg := range args {
-		if intRe.MatchString(arg) {
-			if num, err := strconv.ParseInt(arg, 10, 64); err == nil {
-				lst[i] = *env.NewInteger(num)
-				continue
-			}
-		}
-		if floatRe.MatchString(arg) {
-			if num, err := strconv.ParseFloat(arg, 64); err == nil {
-				lst[i] = *env.NewDecimal(num)
-				continue
-			}
-		}
-		lst[i] = *env.NewString(arg)
-	}
-	return *env.NewBlock(*env.NewTSeries(lst))
+	return ps.CommandLineArgsBlock()
 }
 
 var Builtins_cli = map[string]*env.Builtin{

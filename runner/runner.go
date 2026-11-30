@@ -343,8 +343,11 @@ func DoMain(regfn func(*env.ProgramState) error) {
 		fmt.Println("\033[0m\n Thank you for trying out \033[1mRye\033[22m ...")
 		fmt.Println("")
 	}
-	// Parse flags
-	flag.Parse()
+	// Embedded binaries own their entire argv; do not interpret application
+	// flags (including --help and --dry-run) as interpreter options.
+	if !Option_Embed_Main {
+		flag.Parse()
+	}
 
 	// Production mode must be applied before any code is loaded or evaluated so
 	// that errors from every execution mode take the non-interactive path.
@@ -470,6 +473,17 @@ func DoMain(regfn func(*env.ProgramState) error) {
 			}
 		}
 	}
+}
+
+// applicationArgs snapshots the boundary established by the runner.
+func applicationArgs() []string {
+	args := flag.Args()
+	if Option_Embed_Main {
+		args = os.Args[1:]
+	} else if len(args) > 0 {
+		args = args[1:]
+	}
+	return append(make([]string, 0, len(args)), args...)
 }
 
 func findLastConsoleSave() string {
@@ -748,6 +762,7 @@ func main_rye_http_repl(port string, file string, code string, lang string, regf
 
 		ps := env.NewProgramState()
 		ps.Embedded = Option_Embed_Main
+		ps.ProcessArgs = applicationArgs()
 		ps.ScriptPath = file
 
 		workingPath, err := os.Getwd()
@@ -1122,6 +1137,7 @@ func main_rye_file(file string, sig bool, subc bool, here bool, interactive bool
 
 	ps := env.NewProgramState()
 	ps.Embedded = Option_Embed_Main
+	ps.ProcessArgs = applicationArgs()
 	if Option_Embed_Main {
 		var embFS interface{} = Rye_files
 		ps.EmbeddedFS = &embFS

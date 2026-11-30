@@ -1056,6 +1056,7 @@ type ProgramState struct {
 	LiveObj       *LiveEnv
 	Dialect       DoDialect
 	Stack         *EyrStack
+	ProcessArgs   []string // Optional application argv; nil uses process/runner arguments.
 	Embedded      bool
 	EmbeddedFS    *interface{} // embed.FS for embedded script files (interface to avoid import cycle)
 	DeferBlocks   []Block      // blocks to be executed when function exits or program terminates

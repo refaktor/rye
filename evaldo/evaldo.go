@@ -1547,7 +1547,9 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 		ps.Args[i] = index
 	}
 	for i := 0; i < fn.Argsn; i++ {
-		fnCtx.SetVar(ps.Args[i], argValues[i])
+		// Nested argument calls reuse ps.Args. Bind using this function's
+		// specification, not parameter indexes left behind by another call.
+		fnCtx.SetVar(fn.Spec.Series.Get(i).(env.Word).Index, argValues[i])
 	}
 	// Only the function body owns this cleanup scope. Nested calls get their own.
 	callerDefers := ps.DeferBlocks

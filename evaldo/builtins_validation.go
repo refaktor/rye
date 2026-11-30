@@ -563,56 +563,10 @@ func evalWord_Individual(val any) (any, env.Object) {
 }
 
 func BuiValidate(env1 *env.ProgramState, arg0 env.Object, arg1 env.Object) env.Object {
-	switch blk := arg1.(type) {
-	case env.Block:
-		switch rmap := arg0.(type) {
-		case env.Dict:
-			ser1 := env1.Ser
-			env1.Ser = blk.Series
-			val, verrs := Validation_EvalBlock(env1, rmap)
-			env1.Ser = ser1
-			if len(verrs) > 0 {
-				env1.FailureFlag = true
-				return env.NewError4(403, "validation error", nil, verrs)
-			}
-			return val
-		case *env.RyeCtx:
-			ser1 := env1.Ser
-			env1.Ser = blk.Series
-			val, verrs := Validation_EvalBlock_Context(env1, rmap)
-			env1.Ser = ser1
-			if len(verrs) > 0 {
-				env1.FailureFlag = true
-				return env.NewError4(403, "validation error", nil, verrs)
-			}
-			return val
-		case *env.List:
-			ser1 := env1.Ser
-			env1.Ser = blk.Series
-			val, _ := Validation_EvalBlock_List(env1, *rmap)
-			env1.Ser = ser1
-			return val
-		case env.List:
-			ser1 := env1.Ser
-			env1.Ser = blk.Series
-			val, _ := Validation_EvalBlock_List(env1, rmap)
-			env1.Ser = ser1
-			return val
-		default:
-			// Handle individual values (integers, strings, etc.)
-			ser1 := env1.Ser
-			env1.Ser = blk.Series
-			val, verr := Validation_EvalBlock_Value(env1, arg0)
-			env1.Ser = ser1
-			if verr != nil {
-				env1.FailureFlag = true
-				return verr
-			}
-			return val
-		}
-	default:
-		return MakeArgError(env1, 2, []env.Type{env.BlockType}, "validate")
+	if block, ok := arg1.(env.Block); ok {
+		return validateSchema(env1, arg0, block)
 	}
+	return MakeArgError(env1, 2, []env.Type{env.BlockType}, "validate")
 }
 
 var Builtins_validation = map[string]*env.Builtin{

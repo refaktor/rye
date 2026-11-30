@@ -19,6 +19,7 @@ func (ps *ProgramState) ForkForGoroutine() *ProgramState {
 		LiveObj:      ps.LiveObj,
 		Dialect:      ps.Dialect,
 		Embedded:     ps.Embedded,
+		ProcessArgs:  cloneProcessArgs(ps.ProcessArgs),
 		EmbeddedFS:   ps.EmbeddedFS,
 		EffectMode:   ps.EffectMode,
 		MaxCallDepth: ps.MaxCallDepth,
