@@ -28,6 +28,7 @@ Key characteristics:
 
 ## Quick Examples
 
+
 ```red
 print "Hello World"
 
