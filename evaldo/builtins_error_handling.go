@@ -91,19 +91,34 @@ var ErrorCreationBuiltins = map[string]*env.Builtin{
 	},
 
 	// Tests:
-	// equal { failure "error message" |type? } 'error
-	// equal { failure "error message" |message? } "error message"
-	// equal { failure 404 |status? } 404
+	// equal { empty 'integer |type? } 'error
+	// equal { empty 'integer |status? } 100001
+	// equal { empty 'integer |message? } "empty integer"
 	// Args:
-	// * error_info: String message, Integer code, or block for multiple parameters
+	// * type: Type name (tagword, word or string)
 	// Returns:
-	// * error object without setting any flags
+	// * special empty error object without setting any flags
 	"empty": {
 		Effect: env.EffNone,
-		Argsn:  0,
-		Doc:    "Creates an 404 error object without setting any flags.",
+		Argsn:  1,
+		Doc:    "Creates a typed empty failure without setting any flags. Variables holding it may later be changed to the declared type.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			return MakeRyeError(ps, *env.NewInteger(404), nil)
+			var name string
+			switch v := arg0.(type) {
+			case env.Tagword:
+				name = ps.Idx.GetWord(v.Index)
+			case env.Word:
+				name = ps.Idx.GetWord(v.Index)
+			case env.String:
+				name = v.Value
+			default:
+				return MakeArgError(ps, 1, []env.Type{env.TagwordType, env.WordType, env.StringType}, "empty")
+			}
+			typ, ok := env.TypeByName(name)
+			if !ok {
+				return MakeBuiltinError(ps, "Unknown type: "+name, "empty")
+			}
+			return env.NewEmptyError(typ)
 		},
 	},
 

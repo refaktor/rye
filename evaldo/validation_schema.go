@@ -4,6 +4,7 @@ package evaldo
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/refaktor/rye/env"
@@ -12,10 +13,11 @@ import (
 // Compile before evaluating input. Malformed schemas must not silently pass
 // Rule
 type validationRule struct {
-	name    string
-	value   env.Object
-	child   *validationSchema // can nest into new schema
-	message string
+	name     string
+	value    env.Object
+	child    *validationSchema   // can nest into new schema
+	children []*validationSchema // alternatives
+	message  string
 }
 
 // Validation Field can have many validation rules
@@ -25,6 +27,12 @@ type validationField struct {
 	rules []validationRule
 }
 
+// validationExclusive requires at most one of the named fields to be present.
+type validationExclusive struct {
+	names   []string
+	message string
+}
+
 // Schema has many fields (for named values (K-V) and fields have rules) or just straight up rules (for direct values)
 type validationSchema struct {
 	fields        []validationField
@@ -32,6 +40,7 @@ type validationSchema struct {
 	ownFields     bool
 	rejectUnknown bool
 	validators    []validationRule
+	exclusives    []validationExclusive
 }
 
 func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema, error) {
@@ -58,6 +67,7 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 			return nil, fmt.Errorf("expected validation rule, got %T", obj)
 		}
 		rule := validationRule{name: es.Idx.GetWord(word.Index)}
+		var extraRule *validationRule
 		switch rule.name {
 		case "own-fields":
 			schema.ownFields = true
@@ -65,29 +75,106 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 		case "reject-unknown":
 			schema.rejectUnknown = true
 			continue
-		case "required", "integer", "decimal", "string", "boolean", "email", "date", "block", "list", "collection", "uri", "word", "function", "context":
-		// declares optionality, and default value
-		case "optional":
+		case "exclusive":
 			if ser.Pos() >= ser.Len() {
-				return nil, fmt.Errorf("optional requires a default")
+				return nil, fmt.Errorf("exclusive requires a block of field names")
 			}
-			rule.value = ser.Pop()
-			switch v := rule.value.(type) {
-			case env.Setword:
-				return nil, fmt.Errorf("optional requires a default before the next field")
-			// requires a literal value or true / false (words -- think if we make literal #true #false values or something similar)
-			// it would bring internal consistency, but would be another detail of compexity for users (what's with #true??) ... still probably should do it
-			case env.Word:
-				switch es.Idx.GetWord(v.Index) {
-				case "true":
-					rule.value = env.Boolean{Value: true}
-				case "false":
-					rule.value = env.Boolean{Value: false}
+			namesBlock, ok := ser.Pop().(env.Block)
+			if !ok {
+				return nil, fmt.Errorf("exclusive requires a block of field names")
+			}
+			exclusive := validationExclusive{}
+			names := namesBlock.Series
+			names.Reset()
+			for names.Pos() < names.Len() {
+				nameObj := names.Pop()
+				switch n := nameObj.(type) {
+				case env.Tagword:
+					exclusive.names = append(exclusive.names, es.Idx.GetWord(n.Index))
+				case env.Word:
+					exclusive.names = append(exclusive.names, es.Idx.GetWord(n.Index))
 				default:
-					return nil, fmt.Errorf("optional requires a literal default")
+					return nil, fmt.Errorf("exclusive expects field names")
 				}
 			}
-		// determines the lenght of collection
+			if len(exclusive.names) < 2 {
+				return nil, fmt.Errorf("exclusive requires at least two field names")
+			}
+			if text, ok := ser.Peek().(env.String); ok {
+				exclusive.message = text.Value
+				ser.Pop()
+			}
+			schema.exclusives = append(schema.exclusives, exclusive)
+			continue
+		case "required", "integer", "decimal", "string", "boolean", "email", "date", "block", "list", "collection", "uri", "word", "function", "context":
+		// declares optionality, and default value
+		case "is":
+			if ser.Pos() >= ser.Len() {
+				return nil, fmt.Errorf("is requires a type name")
+			}
+			typeWord, ok := ser.Pop().(env.Word)
+			if !ok {
+				return nil, fmt.Errorf("is requires a type name")
+			}
+			typeName := es.Idx.GetWord(typeWord.Index)
+			typeCode, ok := validationTypeByName(typeName)
+			if !ok {
+				return nil, fmt.Errorf("unknown type for is: %s", typeName)
+			}
+			rule.value = env.Integer{Value: int64(typeCode)}
+		case "optional", "optional-empty":
+			if ser.Pos() >= ser.Len() {
+				return nil, fmt.Errorf("%s requires a default or type", rule.name)
+			}
+			if rule.name == "optional-empty" {
+				typeWord, ok := ser.Pop().(env.Word)
+				if !ok {
+					return nil, fmt.Errorf("optional-empty requires a type")
+				}
+				typeName := es.Idx.GetWord(typeWord.Index)
+				typ, ok := env.TypeByName(typeName)
+				if !ok {
+					return nil, fmt.Errorf("unknown type for optional-empty: %s", typeName)
+				}
+				rule.value = env.NewEmptyError(typ)
+				extra := validationTypeRule(typ)
+				extraRule = &extra
+			} else {
+				rule.value = ser.Pop()
+				switch v := rule.value.(type) {
+				case env.Setword:
+					return nil, fmt.Errorf("optional requires a default before the next field")
+				// requires a literal value or true / false (words -- think if we make literal #true #false values or something similar)
+				// it would bring internal consistency, but would be another detail of compexity for users (what's with #true??) ... still probably should do it
+				case env.Word:
+					name := es.Idx.GetWord(v.Index)
+					switch name {
+					case "true":
+						rule.value = env.Boolean{Value: true}
+					case "false":
+						rule.value = env.Boolean{Value: false}
+					default:
+						typ, ok := env.TypeByName(name)
+						if !ok {
+							return nil, fmt.Errorf("optional requires a literal default or type")
+						}
+						rule.name = "optional-empty"
+						rule.value = env.NewEmptyError(typ)
+						extra := validationTypeRule(typ)
+						extraRule = &extra
+					}
+				}
+			}
+		// determines the length of collection
+		case "min-count", "max-count":
+			if ser.Pos() >= ser.Len() {
+				return nil, fmt.Errorf("%s requires a nonnegative integer", rule.name)
+			}
+			count, ok := ser.Pop().(env.Integer)
+			if !ok || count.Value < 0 {
+				return nil, fmt.Errorf("%s requires a nonnegative integer", rule.name)
+			}
+			rule.value = count
 		case "count":
 			if ser.Pos() >= ser.Len() {
 				return nil, fmt.Errorf("count requires some, any, or a nonnegative integer")
@@ -105,6 +192,45 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 				}
 			default:
 				return nil, fmt.Errorf("invalid count")
+			}
+		// applies another schema to the current value
+		case "schema":
+			if ser.Pos() >= ser.Len() {
+				return nil, fmt.Errorf("schema requires a block or a word naming a block")
+			}
+			block, ok := validationSchemaBlock(es, ser.Pop())
+			if !ok {
+				return nil, fmt.Errorf("schema requires a block or a word naming a block")
+			}
+			var err error
+			rule.child, err = compileValidation(es, block)
+			if err != nil {
+				return nil, err
+			}
+		// tries each branch in order and keeps the first successful normalization
+		case "alternatives":
+			if ser.Pos() >= ser.Len() {
+				return nil, fmt.Errorf("alternatives requires a block of schema blocks")
+			}
+			block, ok := ser.Pop().(env.Block)
+			if !ok {
+				return nil, fmt.Errorf("alternatives requires a block of schema blocks")
+			}
+			branchSer := block.Series
+			branchSer.Reset()
+			for branchSer.Pos() < branchSer.Len() {
+				branchBlock, ok := branchSer.Pop().(env.Block)
+				if !ok {
+					return nil, fmt.Errorf("alternatives requires a block of schema blocks")
+				}
+				child, err := compileValidation(es, branchBlock)
+				if err != nil {
+					return nil, err
+				}
+				rule.children = append(rule.children, child)
+			}
+			if len(rule.children) == 0 {
+				return nil, fmt.Errorf("alternatives requires at least one schema block")
 			}
 		// determines validation rules for each item in collection. probably should remove some, any, one from here, move one up
 		case "each", "some", "any", "one":
@@ -151,16 +277,120 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 			schema.validators = append(schema.validators, rule)
 		} else {
 			*target = append(*target, rule)
+			if extraRule != nil {
+				*target = append(*target, *extraRule)
+			}
 		}
 	}
 	if schema.isRecord() && len(schema.rules) > 0 {
 		return nil, fmt.Errorf("value rules cannot precede record fields")
 	}
+	for _, exclusive := range schema.exclusives {
+		for _, name := range exclusive.names {
+			if !seen[name] {
+				return nil, fmt.Errorf("exclusive references unknown field %s", name)
+			}
+		}
+	}
 	return schema, nil
 }
 
 func (schema *validationSchema) isRecord() bool {
-	return len(schema.fields) > 0 || schema.ownFields || schema.rejectUnknown || len(schema.validators) > 0
+	return len(schema.fields) > 0 || schema.ownFields || schema.rejectUnknown || len(schema.validators) > 0 || len(schema.exclusives) > 0
+}
+
+func validationTypeByName(name string) (env.Type, bool) {
+	switch strings.ToLower(name) {
+	case "binary":
+		return env.BytesType, true
+	case "bool":
+		return env.BooleanType, true
+	case "int":
+		return env.IntegerType, true
+	}
+	for typ := 1; typ < len(env.NativeTypes); typ++ {
+		if strings.EqualFold(env.NativeTypes[typ], name) {
+			return env.Type(typ), true
+		}
+	}
+	return 0, false
+}
+
+func validationTypeName(typ env.Type) string {
+	if typ > 0 && int(typ) < len(env.NativeTypes) {
+		return strings.ToLower(env.NativeTypes[typ])
+	}
+	return fmt.Sprintf("type-%d", int(typ))
+}
+
+// validationTypeRule returns the rule that validates a present value of a
+// declared type. Types with conversion rules keep coercion; other types use
+// strict is checks.
+func validationTypeRule(typ env.Type) validationRule {
+	switch typ {
+	case env.IntegerType:
+		return validationRule{name: "integer"}
+	case env.DecimalType:
+		return validationRule{name: "decimal"}
+	case env.StringType:
+		return validationRule{name: "string"}
+	case env.BooleanType:
+		return validationRule{name: "boolean"}
+	case env.EmailType:
+		return validationRule{name: "email"}
+	case env.DateType:
+		return validationRule{name: "date"}
+	case env.BlockType:
+		return validationRule{name: "block"}
+	case env.ListType:
+		return validationRule{name: "list"}
+	case env.UriType:
+		return validationRule{name: "uri"}
+	case env.WordType:
+		return validationRule{name: "word"}
+	case env.FunctionType:
+		return validationRule{name: "function"}
+	case env.ContextType:
+		return validationRule{name: "context"}
+	}
+	return validationRule{name: "is", value: env.Integer{Value: int64(typ)}}
+}
+
+func validationIsEmpty(value env.Object) bool {
+	switch v := value.(type) {
+	case env.Error:
+		return v.IsEmpty()
+	case *env.Error:
+		return v != nil && v.IsEmpty()
+	}
+	return false
+}
+
+// validationSchemaBlock resolves a literal schema block or a word whose value is
+// a block. It deliberately does not evaluate arbitrary Rye expressions while
+// compiling a schema.
+func validationSchemaBlock(es *env.ProgramState, value env.Object) (env.Block, bool) {
+	switch v := value.(type) {
+	case env.Block:
+		return v, true
+	case *env.Block:
+		return *v, true
+	case env.Word:
+		resolved, found := es.Ctx.Get(v.Index)
+		if !found {
+			return env.Block{}, false
+		}
+		block, ok := resolved.(env.Block)
+		return block, ok
+	case env.Tagword:
+		resolved, found := es.Ctx.Get(v.Index)
+		if !found {
+			return env.Block{}, false
+		}
+		block, ok := resolved.(env.Block)
+		return block, ok
+	}
+	return env.Block{}, false
 }
 
 func validationItems(value env.Object) ([]env.Object, bool) {
@@ -210,22 +440,6 @@ func validationFailure(errors map[string]env.Object, path, message string) {
 	errors[path] = *env.NewString(message)
 }
 
-func runValidationBlock(es *env.ProgramState, block env.Block, value env.Object) (result env.Object, failed bool) {
-	// store current programState
-	ser, res := es.Ser, es.Res
-	err, fail, ret := es.ErrorFlag, es.FailureFlag, es.ReturnFlag
-	// on end return programState to current
-	defer func() { es.Ser, es.Res = ser, res; es.ErrorFlag, es.FailureFlag, es.ReturnFlag = err, fail, ret }()
-	// clear the flags
-	es.ErrorFlag, es.FailureFlag, es.ReturnFlag = false, false, false
-	es.Ser = block.Series
-	es.Ser.Reset()
-	// evaluate block of Rye code
-	EvalBlockInj(es, value, true)
-	// return result and flags
-	return es.Res, es.ErrorFlag || es.FailureFlag || es.ReturnFlag
-}
-
 func applyValidation(es *env.ProgramState, value env.Object, schema *validationSchema, path string, errors map[string]env.Object) env.Object {
 	// if there are field we expect keyed value (dict, context)
 	if schema.isRecord() {
@@ -268,22 +482,31 @@ func applyValidation(es *env.ProgramState, value env.Object, schema *validationS
 			}
 		}
 		output := map[string]any{}
+		supplied := map[string]bool{}
+		fieldValues := map[string]env.Object{}
 		var resultCtx *env.RyeCtx
 		if context != nil {
 			resultCtx = env.NewEnv(context.Parent)
 		}
 		for _, field := range schema.fields {
 			var input env.Object
+			var exists bool
 			if context != nil {
 				if schema.ownFields {
-					input = own[field.index]
+					input, exists = own[field.index]
 				} else {
-					input, _ = context.Get(field.index)
+					input, exists = context.Get(field.index)
 				}
 			} else {
-				input = env.ToRyeValue(data[field.name])
+				var raw any
+				raw, exists = data[field.name]
+				if exists {
+					input = env.ToRyeValue(raw)
+				}
 			}
+			supplied[field.name] = exists
 			result := applyValidationRules(es, input, field.rules, validationPath(path, field.name), errors)
+			fieldValues[field.name] = result
 			if resultCtx != nil {
 				if result != nil {
 					resultCtx.Set(field.index, result)
@@ -297,18 +520,25 @@ func applyValidation(es *env.ProgramState, value env.Object, schema *validationS
 			normalized = resultCtx
 		}
 		if len(errors) == before {
-			for i, rule := range schema.validators {
-				result, failed := runValidationBlock(es, rule.value.(env.Block), normalized)
-				valid := false
-				if !failed {
-					switch v := result.(type) {
-					case env.Boolean:
-						valid = v.Value
-					case env.Integer:
-						valid = v.Value > 0
+			for i, exclusive := range schema.exclusives {
+				present := []string{}
+				for _, name := range exclusive.names {
+					if supplied[name] && !validationIsEmpty(fieldValues[name]) {
+						present = append(present, name)
 					}
 				}
-				if !valid {
+				if len(present) > 1 {
+					message := exclusive.message
+					if message == "" {
+						message = "mutually exclusive fields: " + strings.Join(present, ", ")
+					}
+					validationFailure(errors, validationPath(path, fmt.Sprintf("exclusive[%d]", i+1)), message)
+				}
+			}
+		}
+		if len(errors) == before {
+			for i, rule := range schema.validators {
+				if !EvalValidationCondition(es, rule.value.(env.Block), normalized) {
 					message := rule.message
 					if message == "" {
 						message = "record validation failed"
@@ -337,17 +567,81 @@ func applyValidationRules(es *env.ProgramState, value env.Object, rules []valida
 			}
 			continue
 		case "optional":
-			if value == nil {
+			if value == nil || validationIsEmpty(value) {
 				value = rule.value
 			}
 			continue
-		case "collection", "count", "each", "some", "any", "one":
+		case "optional-empty":
+			if value == nil || validationIsEmpty(value) {
+				return rule.value
+			}
+			continue
+		case "is":
+			if value == nil {
+				validationFailure(errors, path, "missing value")
+				return value
+			}
+			expected := env.Type(rule.value.(env.Integer).Value)
+			if value.Type() != expected {
+				validationFailure(errors, path, fmt.Sprintf("expected %s, got %s", validationTypeName(expected), validationTypeName(value.Type())))
+				return value
+			}
+			continue
+		case "schema":
+			if value == nil {
+				validationFailure(errors, path, "missing value")
+				return value
+			}
+			value = applyValidation(es, value, rule.child, path, errors)
+			continue
+		case "alternatives":
+			if value == nil {
+				validationFailure(errors, path, "missing value")
+				return value
+			}
+			matched := false
+			messages := []string{}
+			for i, child := range rule.children {
+				notes := map[string]env.Object{}
+				result := applyValidation(es, value, child, path, notes)
+				if len(notes) == 0 {
+					value = result
+					matched = true
+					break
+				}
+				keys := make([]string, 0, len(notes))
+				for key := range notes {
+					keys = append(keys, key)
+				}
+				sort.Strings(keys)
+				for _, key := range keys {
+					messages = append(messages, fmt.Sprintf("alternative %d at %s: %s", i+1, key, notes[key].Print(*es.Idx)))
+				}
+			}
+			if !matched {
+				validationFailure(errors, path, "no alternative matched ("+strings.Join(messages, "; ")+")")
+				return value
+			}
+			continue
+		case "collection", "count", "min-count", "max-count", "each", "some", "any", "one":
 			items, ok := validationItems(value)
 			if !ok {
 				validationFailure(errors, path, "expected collection")
 				return value
 			}
 			switch rule.name {
+			case "min-count":
+				minimum := rule.value.(env.Integer).Value
+				if int64(len(items)) < minimum {
+					validationFailure(errors, path, fmt.Sprintf("requires at least %d item(s)", minimum))
+					return value
+				}
+			case "max-count":
+				maximum := rule.value.(env.Integer).Value
+				if int64(len(items)) > maximum {
+					validationFailure(errors, path, fmt.Sprintf("allows at most %d item(s)", maximum))
+					return value
+				}
 			case "count":
 				valid := true
 				description := ""

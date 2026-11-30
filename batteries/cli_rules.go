@@ -114,23 +114,7 @@ func validateCLIResult(es *env.ProgramState, result *ParsedArgs, rules []cliRule
 	value := *env.NewDict(data)
 	for _, scope := range rules {
 		for _, rule := range scope.validators {
-			ser := es.Ser
-			oldError, oldFailure, oldReturn := es.ErrorFlag, es.FailureFlag, es.ReturnFlag
-			es.Ser = rule.block.Series
-			es.Ser.Reset()
-			evaldo.EvalBlockInj(es, value, true)
-			valid := false
-			if !es.ErrorFlag && !es.FailureFlag && !es.ReturnFlag {
-				switch v := es.Res.(type) {
-				case env.Boolean:
-					valid = v.Value
-				case env.Integer:
-					valid = v.Value > 0
-				}
-			}
-			es.Ser = ser
-			es.ErrorFlag, es.FailureFlag, es.ReturnFlag = oldError, oldFailure, oldReturn
-			if !valid {
+			if !evaldo.EvalValidationCondition(es, rule.block, value) {
 				errors[fmt.Sprintf("validation[%d]", len(errors)+1)] = *env.NewString(rule.message)
 			}
 		}

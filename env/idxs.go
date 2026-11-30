@@ -146,6 +146,25 @@ func (e *Idxs) GetWordCount() int {
 	return len(e.words1)
 }
 
+// TypeByName resolves a Rye type name (case-insensitive) to its Type value.
+// It includes a few convenience aliases used by `empty`.
+func TypeByName(name string) (Type, bool) {
+	switch strings.ToLower(name) {
+	case "binary":
+		return BytesType, true
+	case "bool":
+		return BooleanType, true
+	case "int":
+		return IntegerType, true
+	}
+	for typ := 1; typ < len(NativeTypes); typ++ {
+		if strings.EqualFold(NativeTypes[typ], name) {
+			return Type(typ), true
+		}
+	}
+	return 0, false
+}
+
 func NewIdxs() *Idxs {
 	var e Idxs
 	e.words1 = []string{""}

@@ -2835,6 +2835,54 @@ var builtins_collection = map[string]*env.Builtin{
 			return nil
 		},
 	},
+	// Tests:
+	// equal { has-key dict { "a" 1 "b" 2 } "a" } true
+	// equal { has-key dict { "a" 1 "b" 2 } "missing" } false
+	// equal { ( dict { "a" 1 } ) .has-key 'a } true
+	// Args:
+	// * dict: Dictionary to inspect
+	// * key: String, word or tagword key
+	// Returns:
+	// * true if the key exists, false otherwise
+	"has-key": {
+		Effect: env.EffNone,
+		Argsn:  2,
+		Doc:    "Checks whether a dictionary or a context's own fields contain a key, returning true if present or false if not present.",
+		Pure:   true,
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			var key string
+			var keyIndex int
+			haveIndex := false
+			switch k := arg1.(type) {
+			case env.String:
+				key = k.Value
+				keyIndex, haveIndex = ps.Idx.GetIndex(key)
+			case env.Word:
+				keyIndex = k.Index
+				key = ps.Idx.GetWord(k.Index)
+				haveIndex = true
+			case env.Tagword:
+				keyIndex = k.Index
+				key = ps.Idx.GetWord(k.Index)
+				haveIndex = true
+			default:
+				return MakeArgError(ps, 2, []env.Type{env.StringType, env.WordType, env.TagwordType}, "has-key")
+			}
+			switch container := arg0.(type) {
+			case env.Dict:
+				_, found := container.Data[key]
+				return *env.NewBoolean(found)
+			case *env.RyeCtx:
+				if !haveIndex {
+					return *env.NewBoolean(false)
+				}
+				_, found := container.GetState()[keyIndex]
+				return *env.NewBoolean(found)
+			default:
+				return MakeArgError(ps, 1, []env.Type{env.DictType, env.ContextType}, "has-key")
+			}
+		},
+	},
 
 	// Tests:
 	// equal { { 23 34 45 } -> 1 } 34
