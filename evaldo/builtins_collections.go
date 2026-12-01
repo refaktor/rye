@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -2338,12 +2339,12 @@ var builtins_collection = map[string]*env.Builtin{
 			case env.Block:
 				switch b2 := arg1.(type) {
 				case env.Block:
-					s := &s1.Series
-					s1.Series = *s.AppendMul(b2.Series.GetAll())
+					// Copy: appending in place to s1's backing array lets two
+					// concats of the same block overwrite each other's results.
+					s1.Series.S = slices.Concat(s1.Series.S, b2.Series.GetAll())
 					return s1
 				case env.Object:
-					s := &s1.Series
-					s1.Series = *s.Append(b2)
+					s1.Series.S = slices.Concat(s1.Series.S, []env.Object{b2})
 					return s1
 				default:
 					return MakeBuiltinError(ps, "If Arg 1 is Block then Arg 2 should be Block or Object type.", "concat")
