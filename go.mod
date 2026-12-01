@@ -39,7 +39,7 @@ require (
 	github.com/hpcloud/tail v1.0.0
 	github.com/itchyny/timefmt-go v0.1.9
 	github.com/jinzhu/copier v0.4.0
-	github.com/jlaffaye/ftp v0.2.1-0.20251026020404-6602e981a1bb
+	github.com/jlaffaye/ftp v0.2.4
 	github.com/jwalton/go-supportscolor v1.2.0
 	github.com/kopoli/go-terminal-size v0.0.0-20170219200355-5c97524c8b54
 	github.com/landlock-lsm/go-landlock v0.11.2
@@ -195,8 +195,6 @@ require (
 	github.com/golang/snappy v1.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
-	github.com/hashicorp/errwrap v1.1.0 // indirect
-	github.com/hashicorp/go-multierror v1.1.1 // indirect
 	github.com/itchyny/gojq v0.12.13 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect
