@@ -37,7 +37,7 @@ require (
 	github.com/gobwas/ws v1.4.0
 	github.com/gorilla/sessions v1.4.0
 	github.com/hpcloud/tail v1.0.0
-	github.com/itchyny/timefmt-go v0.1.5
+	github.com/itchyny/timefmt-go v0.1.9
 	github.com/jinzhu/copier v0.4.0
 	github.com/jlaffaye/ftp v0.2.1-0.20251026020404-6602e981a1bb
 	github.com/jwalton/go-supportscolor v1.2.0
