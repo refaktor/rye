@@ -550,20 +550,7 @@ func EvalExpression_DispatchType(ps *env.ProgramState) {
 			ps.Res = object
 			// mode 1 is evals mode block, do the same as evals function does []
 		} else if block.Mode == 1 {
-			ser := ps.Ser
-			defer func() { ps.Ser = ser }()
-			ps.Ser = block.Series
-			res := make([]env.Object, 0)
-			for ps.Ser.Pos() < ps.Ser.Len() {
-				EvalExpression_CollectArg(ps, false, false)
-				if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
-					return
-				}
-				res = append(res, ps.Res)
-				MaybeAcceptComma(ps, nil, false)
-			}
-			ps.Ser = ser
-			ps.Res = *env.NewBlock(*env.NewTSeries(res))
+			evalValsModeBlock(ps, block)
 			// mode 2 is do mode block, same as do function does ()
 		} else if block.Mode == 2 {
 			ser := ps.Ser
@@ -579,22 +566,7 @@ func EvalExpression_DispatchType(ps *env.ProgramState) {
 		} else if block.Mode == 3 {
 			// OPBBLOCK - behaves like vals\with with a block argument
 			// For now, inject nil - this might need to be the previous result or context value
-			ser := ps.Ser
-			defer func() { ps.Ser = ser }()
-			ps.Ser = block.Series
-			res := make([]env.Object, 0)
-			injnow := true
-			injVal := ps.Res // Use current result as injection value
-			for ps.Ser.Pos() < ps.Ser.Len() {
-				injnow = EvalExpressionInj(ps, injVal, injnow)
-				if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
-					return
-				}
-				res = append(res, ps.Res)
-				injnow = MaybeAcceptComma(ps, injVal, injnow)
-			}
-			ps.Ser = ser
-			ps.Res = *env.NewBlock(*env.NewTSeries(res))
+			evalValsWithModeBlock(ps, block)
 			// .() with mode block
 		} else if block.Mode == 4 {
 			// OPGROUP - behaves like with function
@@ -830,10 +802,10 @@ func findWordValueWithFailureInfo(ps *env.ProgramState, word1 env.Object) (bool,
 	pathLoop:
 		for {
 			currWord := word.GetWordNumber(i)
-			wordName := ps.Idx.GetWord(currWord.Index)
 
-			// Check if word is "_@" (parent context navigation)
-			if wordName == "_@" {
+			// Check if word is "_@" (parent context navigation).
+			// Compare indexes; the word's name is only needed for error messages.
+			if ps.Idx.IsParentNav(currWord.Index) {
 				// Go to parent context
 				if currCtx.Parent != nil {
 					currCtx = currCtx.Parent
@@ -850,6 +822,7 @@ func findWordValueWithFailureInfo(ps *env.ProgramState, word1 env.Object) (bool,
 
 			object, found := currCtx.Get(currWord.Index)
 			if !found {
+				wordName := ps.Idx.GetWord(currWord.Index)
 				// Word not found - report which word and in which context
 				if i == 1 {
 					return false, object, currCtx, wordName
@@ -936,7 +909,7 @@ func findWordValueWithFailureInfo(ps *env.ProgramState, word1 env.Object) (bool,
 				default:
 					// Bug fix: non-traversable object (not a context or dict) with more
 					// path segments remaining - this is an error, not a silent call.
-					return false, nil, currCtx, wordName + " is not a context or dict"
+					return false, nil, currCtx, ps.Idx.GetWord(currWord.Index) + " is not a context or dict"
 				}
 			}
 			return found, object, currCtx, ""
@@ -1446,7 +1419,22 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 		ps.Res = env.NewError2(5, "Stack overflow: call depth "+strconv.Itoa(ps.CallDepth)+" exceeded maximum of "+strconv.Itoa(ps.MaxCallDepth)+". Use `max-call-depth!` to configure the limit.")
 		return
 	}
-	defer func() { ps.CallDepth-- }()
+	// One defer for all cleanup: with several defers and many return paths Go
+	// cannot open-code them, and every call then pays for runtime.deferreturn.
+	// Cleanup runs in the same order as the former three separate defers.
+	var fnCtx *env.RyeCtx
+	var fnCtxFromPool bool
+	var callerDefers []env.Block
+	defersSwapped := false
+	defer func() {
+		if defersSwapped {
+			ps.DeferBlocks = callerDefers
+		}
+		if fnCtx != nil {
+			returnContextToPool(fnCtx, fnCtxFromPool)
+		}
+		ps.CallDepth--
+	}()
 
 	// Handle optional pipeSecond and firstVal parameters
 	var pipeSecondFlag bool
@@ -1489,9 +1477,8 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 	}
 
 	env0 := ps.Ctx
-	fnCtx, fnCtxFromPool := DetermineContext(fn, ps, ctx)
-	// Release on argument errors as well as normal exits, after body cleanup.
-	defer returnContextToPool(fnCtx, fnCtxFromPool)
+	// Released by the defer above on argument errors as well as normal exits, after body cleanup.
+	fnCtx, fnCtxFromPool = DetermineContext(fn, ps, ctx)
 
 	ii := 0
 	// Do not bind parameters until every argument has evaluated successfully.
@@ -1552,9 +1539,9 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 		fnCtx.SetVar(fn.Spec.Series.Get(i).(env.Word).Index, argValues[i])
 	}
 	// Only the function body owns this cleanup scope. Nested calls get their own.
-	callerDefers := ps.DeferBlocks
+	callerDefers = ps.DeferBlocks
+	defersSwapped = true
 	ps.DeferBlocks = nil
-	defer func() { ps.DeferBlocks = callerDefers }()
 	ser0 := ps.Ser // only after we process the arguments and get new position
 	ps.Ser = fn.Body.Series
 	ps.Ser.SetPos(0)
@@ -1635,13 +1622,24 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 // Eyr block entry points lazily allocate an independent stack if the body
 // switches dialects; ordinary Rye calls do not need that allocation.
 func newFunctionCallState(fn env.Function, parent *env.ProgramState, ctx *env.RyeCtx) *env.ProgramState {
-	child := &env.ProgramState{
+	return initFunctionCallState(&env.ProgramState{}, fn, parent, ctx)
+}
+
+// initFunctionCallState (re)initializes child as a fresh call state. A child
+// may be reused for consecutive, non-overlapping calls (see LoopCaller); every
+// field not listed below is reset to its zero value.
+func initFunctionCallState(child *env.ProgramState, fn env.Function, parent *env.ProgramState, ctx *env.RyeCtx) *env.ProgramState {
+	args := child.Args
+	if len(args) < 6 {
+		args = make([]int, 6)
+	}
+	*child = env.ProgramState{
 		TaskScope:      parent.TaskScope,
 		Ser:            fn.Body.Series,
 		Ctx:            ctx,
 		PCtx:           parent.PCtx,
 		Idx:            parent.Idx,
-		Args:           make([]int, 6),
+		Args:           args,
 		Gen:            parent.Gen,
 		Dialect:        parent.Dialect,
 		ScriptPath:     parent.ScriptPath,
@@ -1671,37 +1669,51 @@ func newFunctionCallState(fn env.Function, parent *env.ProgramState, ctx *env.Ry
 // context to the pool and propagates OpsCount back to the
 // parent ProgramState.
 // Returns (psX, cleanup, true) on success; (nil, nil, false) when a guard check fails.
-func setupFunctionCall(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, argCount int) (*env.ProgramState, func(), bool) {
+func setupFunctionCall(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, argCount int, reuse *env.ProgramState) (*env.ProgramState, callCleanup, bool) {
 	if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
-		return nil, nil, false
+		return nil, callCleanup{}, false
 	}
 	// Explicit-argument calls require exact arity and never consume caller tokens.
 	if !validateFunctionSpec(fn, ps) {
-		return nil, nil, false
+		return nil, callCleanup{}, false
 	}
 	if argCount != fn.Argsn {
 		ps.Res = MakeBuiltinError(ps, fmt.Sprintf("Expected %d arguments, got %d.", fn.Argsn, argCount), "function")
-		return nil, nil, false
+		return nil, callCleanup{}, false
 	}
 	fnCtx, fromPool := DetermineContext(fn, ps, ctx)
 
-	psX := newFunctionCallState(fn, ps, fnCtx)
+	var psX *env.ProgramState
+	if reuse != nil {
+		psX = initFunctionCallState(reuse, fn, ps, fnCtx)
+	} else {
+		psX = newFunctionCallState(fn, ps, fnCtx)
+	}
 
 	// Check depth guard before running
 	if psX.MaxCallDepth > 0 && psX.CallDepth > psX.MaxCallDepth {
 		returnContextToPool(fnCtx, fromPool)
 		ps.ErrorFlag = true
 		ps.Res = env.NewError2(5, "Stack overflow: call depth "+strconv.Itoa(psX.CallDepth)+" exceeded maximum of "+strconv.Itoa(psX.MaxCallDepth)+". Use `max-call-depth!` to configure the limit.")
-		return nil, nil, false
+		return nil, callCleanup{}, false
 	}
 
-	cleanup := func() {
-		returnContextToPool(fnCtx, fromPool)
-		// Propagate ops count back so the parent sees work done in sub-calls
-		ps.OpsCount = psX.OpsCount
-	}
+	return psX, callCleanup{ps: ps, psX: psX, fnCtx: fnCtx, fromPool: fromPool}, true
+}
 
-	return psX, cleanup, true
+// callCleanup returns the context to the pool and propagates OpsCount back to
+// the parent ProgramState. A plain value (not a closure) so it needs no heap
+// allocation per call.
+type callCleanup struct {
+	ps, psX  *env.ProgramState
+	fnCtx    *env.RyeCtx
+	fromPool bool
+}
+
+func (c callCleanup) run() {
+	returnContextToPool(c.fnCtx, c.fromPool)
+	// Propagate ops count back so the parent sees work done in sub-calls
+	c.ps.OpsCount = c.psX.OpsCount
 }
 
 // finalizeFunctionCall handles post-execution result propagation for a function call.
@@ -1732,11 +1744,11 @@ func finalizeFunctionCall(ps *env.ProgramState, psX *env.ProgramState, tag strin
 // Called from: CallFunctionWithArgs, builtins needing to call 1-arg functions
 // Purpose: Optimized path for 1-argument function calls from builtins
 func CallFunctionArgs1(fn env.Function, ps *env.ProgramState, arg0 env.Object, ctx *env.RyeCtx) {
-	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 1)
+	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 1, nil)
 	if !ok {
 		return
 	}
-	defer cleanup()
+	defer cleanup.run()
 
 	index := fn.Spec.Series.Get(0).(env.Word).Index
 	psX.Ctx.SetVar(index, arg0)
@@ -1748,11 +1760,11 @@ func CallFunctionArgs1(fn env.Function, ps *env.ProgramState, arg0 env.Object, c
 // Called from: CallFunctionWithArgs, builtins needing to call 2-arg functions
 // Purpose: Optimized path for 2-argument function calls from builtins
 func CallFunctionArgs2(fn env.Function, ps *env.ProgramState, arg0 env.Object, arg1 env.Object, ctx *env.RyeCtx) {
-	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 2)
+	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 2, nil)
 	if !ok {
 		return
 	}
-	defer cleanup()
+	defer cleanup.run()
 
 	index := fn.Spec.Series.Get(0).(env.Word).Index
 	psX.Ctx.SetVar(index, arg0)
@@ -1766,11 +1778,11 @@ func CallFunctionArgs2(fn env.Function, ps *env.ProgramState, arg0 env.Object, a
 // Called from: CallFunctionWithArgs, builtins needing to call 4-arg functions
 // Purpose: Optimized path for 4-argument function calls from builtins
 func CallFunctionArgs4(fn env.Function, ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, ctx *env.RyeCtx) {
-	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 4)
+	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 4, nil)
 	if !ok {
 		return
 	}
-	defer cleanup()
+	defer cleanup.run()
 
 	index := fn.Spec.Series.Get(0).(env.Word).Index
 	psX.Ctx.SetVar(index, arg0)
@@ -1788,11 +1800,42 @@ func CallFunctionArgs4(fn env.Function, ps *env.ProgramState, arg0 env.Object, a
 // Called from: CallFunctionWithArgs, CallCurriedCaller, builtins with variable args
 // Purpose: Generic function caller for any number of arguments provided as a slice
 func CallFunctionArgsN(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, args ...env.Object) {
-	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, len(args))
+	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, len(args), nil)
 	if !ok {
 		return
 	}
-	defer cleanup()
+	defer cleanup.run()
+
+	for i := 0; i < fn.Argsn; i++ {
+		index := fn.Spec.Series.Get(i).(env.Word).Index
+		psX.Ctx.SetVar(index, args[i])
+	}
+	if len(args) > 0 {
+		EvalBlockInj(psX, args[0], true)
+	} else {
+		Eval(psX)
+	}
+	finalizeFunctionCall(ps, psX, "func. call N args")
+}
+
+// LoopCaller calls functions repeatedly from one builtin loop (map, filter,
+// fold, for, ...) and reuses a single child ProgramState for all of them
+// instead of allocating a fresh ~500 byte state per call. Semantics equal
+// CallFunctionArgsN. A LoopCaller must not be shared between goroutines and
+// calls through it must not overlap (each finishes before the next starts).
+type LoopCaller struct {
+	psX *env.ProgramState
+}
+
+func (lc *LoopCaller) Call(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, args ...env.Object) {
+	if lc.psX == nil {
+		lc.psX = &env.ProgramState{}
+	}
+	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, len(args), lc.psX)
+	if !ok {
+		return
+	}
+	defer cleanup.run()
 
 	for i := 0; i < fn.Argsn; i++ {
 		index := fn.Spec.Series.Get(i).(env.Word).Index
@@ -2775,4 +2818,42 @@ func checkContextErrorHandler(ps *env.ProgramState) bool {
 	}
 	ps.InErrHandler = false
 	return true
+}
+
+// evalValsModeBlock evaluates a [ ] block into a new block of values.
+// Kept out of EvalExpression_DispatchType so that its defer does not force
+// the hot dispatcher onto Go's slow (non open-coded) defer path.
+func evalValsModeBlock(ps *env.ProgramState, block env.Block) {
+	ser := ps.Ser
+	defer func() { ps.Ser = ser }()
+	ps.Ser = block.Series
+	res := make([]env.Object, 0)
+	for ps.Ser.Pos() < ps.Ser.Len() {
+		EvalExpression_CollectArg(ps, false, false)
+		if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
+			return
+		}
+		res = append(res, ps.Res)
+		MaybeAcceptComma(ps, nil, false)
+	}
+	ps.Res = *env.NewBlock(*env.NewTSeries(res))
+}
+
+// evalValsWithModeBlock evaluates a .[ ] block (vals\with) injecting ps.Res.
+func evalValsWithModeBlock(ps *env.ProgramState, block env.Block) {
+	ser := ps.Ser
+	defer func() { ps.Ser = ser }()
+	ps.Ser = block.Series
+	res := make([]env.Object, 0)
+	injnow := true
+	injVal := ps.Res // Use current result as injection value
+	for ps.Ser.Pos() < ps.Ser.Len() {
+		injnow = EvalExpressionInj(ps, injVal, injnow)
+		if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
+			return
+		}
+		res = append(res, ps.Res)
+		injnow = MaybeAcceptComma(ps, injVal, injnow)
+	}
+	ps.Res = *env.NewBlock(*env.NewTSeries(res))
 }

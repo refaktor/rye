@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Idxs is a bidirectional mapping between words (strings) and their integer indices.
@@ -14,6 +15,16 @@ type Idxs struct {
 	words1 []string
 	words2 map[string]int
 	mu     sync.RWMutex // Protects concurrent access for multi-session use
+	// parentNav caches the index of "_@" (context path parent navigation) so
+	// the evaluator can test for it without a string lookup. 0 = not indexed yet.
+	parentNav atomic.Int64 // We store index of parentNaw word, so we can quickly look it up by the index
+	// because we need to look it up a lot
+}
+
+// IsParentNav reports whether index i is the "_@" parent-navigation word.
+func (e *Idxs) IsParentNav(i int) bool {
+	p := e.parentNav.Load()
+	return p != 0 && int64(i) == p
 }
 
 // NativeTypes maps Type values to their display names. Index 0 is unused because
@@ -101,6 +112,9 @@ func (e *Idxs) IndexWord(w string) int {
 
 	e.words1 = append(e.words1, w)
 	e.words2[w] = len(e.words1) - 1
+	if w == "_@" {
+		e.parentNav.Store(int64(len(e.words1) - 1))
+	}
 	return len(e.words1) - 1
 }
 
@@ -123,8 +137,9 @@ func (e *Idxs) GetWord(i int) string {
 		return "isolate!" // TODO -- behaviour aroung isolates ... so that it prevents generic function lookup
 	}
 	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return e.words1[i]
+	w := e.words1[i]
+	e.mu.RUnlock()
+	return w
 }
 
 // Print outputs all words in the index.
@@ -144,6 +159,25 @@ func (e *Idxs) GetWordCount() int {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return len(e.words1)
+}
+
+// TypeByName resolves a Rye type name (case-insensitive) to its Type value.
+// It includes a few convenience aliases used by `empty`.
+func TypeByName(name string) (Type, bool) {
+	switch strings.ToLower(name) {
+	case "binary":
+		return BytesType, true
+	case "bool":
+		return BooleanType, true
+	case "int":
+		return IntegerType, true
+	}
+	for typ := 1; typ < len(NativeTypes); typ++ {
+		if strings.EqualFold(NativeTypes[typ], name) {
+			return Type(typ), true
+		}
+	}
+	return 0, false
 }
 
 func NewIdxs() *Idxs {

@@ -136,9 +136,10 @@ var builtins_iteration = map[string]*env.Builtin{
 				return ps.Res
 			case env.Function:
 				// Main loop
+				var lc LoopCaller // reuses one call state for every iteration
 				for i := int64(0); i < count.Value; i++ {
 					// Call the function with the current iteration number
-					CallFunctionArgsN(block, ps, ps.Ctx, iterObj)
+					lc.Call(block, ps, ps.Ctx, iterObj)
 					if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 						return ps.Res
 					}
@@ -631,8 +632,9 @@ var builtins_iteration = map[string]*env.Builtin{
 					}
 					return ps.Res
 				case env.Function:
+					var lc LoopCaller // reuses one call state for every iteration
 					for i := 0; i < block.Length(); i++ {
-						CallFunctionArgsN(code, ps, ps.Ctx, block.Get(i))
+						lc.Call(code, ps, ps.Ctx, block.Get(i))
 						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 							return ps.Res
 						}
@@ -1161,8 +1163,9 @@ var builtins_iteration = map[string]*env.Builtin{
 							}
 						}
 					case env.Function:
+						var lc LoopCaller // reuses one call state for every iteration
 						for i := 0; i < l; i++ {
-							CallFunctionArgsN(block, ps, ps.Ctx, list.Get(i))
+							lc.Call(block, ps, ps.Ctx, list.Get(i))
 							if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 								return ps.Res
 							}
@@ -1458,10 +1461,11 @@ var builtins_iteration = map[string]*env.Builtin{
 				case env.Function:
 					l := list.Length()
 					acc := arg1
+					var lc LoopCaller // reuses one call state for every iteration
 					for i := 0; i < l; i++ {
 						var item any
 						item = list.Get(i)
-						CallFunctionArgsN(block, ps, ps.Ctx, env.ToRyeValue(item), acc) // , env.NewInteger(int64(i)))
+						lc.Call(block, ps, ps.Ctx, env.ToRyeValue(item), acc) // , env.NewInteger(int64(i)))
 						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 							return ps.Res
 						}
@@ -1921,6 +1925,7 @@ var builtins_iteration = map[string]*env.Builtin{
 					}
 					ps.Ser = ser
 				case env.Function:
+					var lc LoopCaller // reuses one call state for every iteration
 					for i := 0; i < llen; i++ {
 						var item any
 						if modeObj == 1 {
@@ -1930,7 +1935,7 @@ var builtins_iteration = map[string]*env.Builtin{
 						} else {
 							item = env.ToRyeValue(ls[i])
 						}
-						CallFunctionArgsN(block, ps, ps.Ctx, env.ToRyeValue(item)) // , env.NewInteger(int64(i)))
+						lc.Call(block, ps, ps.Ctx, env.ToRyeValue(item)) // , env.NewInteger(int64(i)))
 						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 							return ps.Res
 						}
@@ -2077,6 +2082,7 @@ var builtins_iteration = map[string]*env.Builtin{
 						}
 					}
 				case env.Function:
+					var lc LoopCaller // reuses one call state for every iteration
 					for i := 0; i < llen; i++ {
 						var item any
 						if modeObj == 1 {
@@ -2086,7 +2092,7 @@ var builtins_iteration = map[string]*env.Builtin{
 						} else {
 							item = *env.NewString(string(ls[i]))
 						}
-						CallFunctionArgsN(block, ps, ps.Ctx, env.ToRyeValue(item))
+						lc.Call(block, ps, ps.Ctx, env.ToRyeValue(item))
 						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 							return ps.Res
 						}

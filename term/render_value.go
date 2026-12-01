@@ -2,10 +2,13 @@ package term
 
 import (
 	"fmt"
+	"github.com/mattn/go-runewidth"
+	goterm "golang.org/x/term"
 	"io"
+	"os"
 	"sort"
 	"strings"
-	"unicode/utf8"
+	"unicode"
 
 	"github.com/refaktor/rye/util"
 
@@ -159,7 +162,7 @@ func joinDisplayParts(parts []string, truncated bool, open string, close string)
 func TableDisplayWidths(table env.Table, idx *env.Idxs, full bool) []int {
 	widths := make([]int, len(table.Cols))
 	for i, col := range table.Cols {
-		widths[i] = utf8.RuneCountInString(col) + 1
+		widths[i] = runewidth.StringWidth(tableText(col)) + 1
 	}
 	for _, row := range table.Rows {
 		for i, value := range row.Values {
@@ -170,7 +173,7 @@ func TableDisplayWidths(table env.Table, idx *env.Idxs, full bool) []int {
 			if !full {
 				text = util.TruncateString(text, DisplayMaxValueWidth)
 			}
-			width := utf8.RuneCountInString(text) + 1
+			width := runewidth.StringWidth(tableText(text)) + 1
 			if widths[i] < width {
 				widths[i] = width
 			}
@@ -179,16 +182,73 @@ func TableDisplayWidths(table env.Table, idx *env.Idxs, full bool) []int {
 	return widths
 }
 
+func tableText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '�'
+		}
+		return r
+	}, s)
+}
+
+// A negative final width denotes omitted columns. A nil fitted layout is
+// rendered as just a marker on exceptionally narrow terminals.
+func fitTable(natural []int, budget int) []int {
+	if budget <= 0 {
+		return natural
+	}
+	widths := append([]int(nil), natural...)
+	n := len(widths)
+	if n > (budget-1)/3 {
+		n = (budget - 1) / 3
+		widths = widths[:n]
+		if n > 0 {
+			widths[n-1] = -1
+		}
+	}
+	available := budget - 1 - 2*n
+	lo, hi := 1, max(1, available)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		sum := 0
+		for _, w := range widths {
+			sum += min(max(1, w), mid)
+		}
+		if sum > available {
+			hi = mid - 1
+		} else {
+			lo = mid
+		}
+	}
+	for i, w := range widths {
+		widths[i] = min(w, lo)
+	}
+	return widths
+}
+
+func tableField(w io.Writer, text string, width int) {
+	if width < 0 {
+		fmt.Fprint(w, "| ~")
+		return
+	}
+	text = runewidth.Truncate(tableText(text), width, "~")
+	fmt.Fprint(w, "| ", text, strings.Repeat(" ", max(0, width-runewidth.StringWidth(text))))
+}
+
 // RenderTableHeader writes the column names and separator without terminal
 // cursor effects, so both display and explore can use the same layout.
 func RenderTableHeader(w io.Writer, columns []string, widths []int) {
-	for i, name := range columns {
-		fmt.Fprintf(w, "| %-*s", widths[i], name)
+	if len(widths) == 0 {
+		fmt.Fprintln(w, "~\n+")
+		return
+	}
+	for i, width := range widths {
+		tableField(w, columns[i], width)
 	}
 	fmt.Fprintln(w, "|")
 	fullWidth := 0
 	for _, width := range widths {
-		fullWidth += width + 2
+		fullWidth += max(1, width) + 2
 	}
 	fmt.Fprintln(w, "+"+strings.Repeat("-", max(0, fullWidth-1))+"+")
 }
@@ -196,15 +256,16 @@ func RenderTableHeader(w io.Writer, columns []string, widths []int) {
 // RenderTableCells writes one row with the same widths and value formatting
 // used by explore. Interactive mode adds its highlighting outside this helper.
 func RenderTableCells(w io.Writer, values []any, widths []int, idx *env.Idxs, developer bool) {
-	for i, value := range values {
-		if i >= len(widths) {
-			break
+	if len(widths) == 0 {
+		fmt.Fprintln(w, "~")
+		return
+	}
+	for i, width := range widths {
+		text := ""
+		if i < len(values) && width > 0 {
+			text = DisplayValueText(values[i], idx, developer)
 		}
-		text := DisplayValueText(value, idx, developer)
-		if !developer {
-			text = util.TruncateString(text, widths[i])
-		}
-		fmt.Fprintf(w, "| %-*s", widths[i], text)
+		tableField(w, text, width)
 	}
 	fmt.Fprintln(w, "|")
 }
@@ -212,6 +273,7 @@ func RenderTableCells(w io.Writer, values []any, widths []int, idx *env.Idxs, de
 // RenderMarkdownItems prints every preformatted Markdown section without
 // selecting or paging; the interactive view uses the same DisplayLines.
 func RenderMarkdownItems(w io.Writer, items []interface{}) {
+	cols := writerColumns(w)
 	for i, item := range items {
 		if section, ok := item.(map[string]interface{}); ok {
 			if lines, ok := section["DisplayLines"].([]string); ok {
@@ -219,6 +281,9 @@ func RenderMarkdownItems(w io.Writer, items []interface{}) {
 					fmt.Fprintln(w)
 				}
 				for _, line := range lines {
+					if cols > 0 {
+						line = fitMarkdownLine(line, cols)
+					}
 					fmt.Fprintln(w, line)
 				}
 			}
@@ -229,9 +294,12 @@ func RenderMarkdownItems(w io.Writer, items []interface{}) {
 // RenderValue writes every entry without cursor control, pagination or input.
 func RenderValue(w io.Writer, value env.Object, idx *env.Idxs) {
 	switch v := value.(type) {
+	case *env.RyeCtx:
+		renderContext(w, v, idx)
 	case env.Block:
+		cols := writerColumns(w)
 		for _, item := range v.Series.GetAll() {
-			fmt.Fprintln(w, DisplayValueText(item, idx, false))
+			fmt.Fprintln(w, outputEntry(DisplayValueText(item, idx, false), cols))
 		}
 	case *env.Block:
 		RenderValue(w, *v, idx)
@@ -241,13 +309,19 @@ func RenderValue(w io.Writer, value env.Object, idx *env.Idxs) {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
+		cols := writerColumns(w)
 		for _, key := range keys {
-			fmt.Fprintf(w, "%s: %s\n", key, DisplayValueText(v.Data[key], idx, false))
+			fmt.Fprintln(w, outputEntry(key+": "+DisplayValueText(v.Data[key], idx, false), cols))
 		}
 	case *env.Dict:
 		RenderValue(w, *v, idx)
 	case env.Table:
 		widths := TableDisplayWidths(v, idx, true)
+		if f, ok := w.(*os.File); ok {
+			if cols, _, err := goterm.GetSize(int(f.Fd())); err == nil {
+				widths = fitTable(widths, cols)
+			}
+		}
 		RenderTableHeader(w, v.Cols, widths)
 		for _, row := range v.Rows {
 			RenderTableCells(w, row.Values, widths, idx, false)
@@ -275,4 +349,33 @@ func RenderValue(w io.Writer, value env.Object, idx *env.Idxs) {
 	default:
 		fmt.Fprintln(w, DisplayValueText(value, idx, false))
 	}
+}
+
+func tableFooter(s string, cols int) string { return runewidth.Truncate(s, cols, "~") }
+
+func writerColumns(w io.Writer) int {
+	if f, ok := w.(*os.File); ok {
+		if cols, _, err := goterm.GetSize(int(f.Fd())); err == nil {
+			return cols
+		}
+	}
+	return 0
+}
+func outputEntry(s string, cols int) string {
+	if cols <= 0 {
+		return s
+	}
+	return fitEntry(s, cols)
+}
+func fitEntry(s string, cols int) string {
+	if cols <= 0 {
+		return ""
+	}
+	return tableFooter(tableText(s), cols)
+}
+func fitMarkdownLine(s string, cols int) string {
+	if strings.HasPrefix(s, StrBold()) && strings.HasSuffix(s, StrCloseProps()) {
+		return StrBold() + fitEntry(strings.TrimSuffix(strings.TrimPrefix(s, StrBold()), StrCloseProps()), cols) + StrCloseProps()
+	}
+	return fitEntry(s, cols)
 }

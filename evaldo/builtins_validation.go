@@ -637,6 +637,21 @@ var Builtins_validation = map[string]*env.Builtin{
 	// error { "not-boolean" .validate { boolean } }
 	// error { 123 .validate { block } }
 	//
+	// Composability tests:
+	// equal { validate 37 { is integer } } 37
+	// error { validate "37" { is integer } }
+	// equal { validate "37" { string } } "37"
+	// equal { validate "abc" { alternatives { { is integer } { is string } } } } "abc"
+	// equal { validate 42 { alternatives { { is integer } { is string } } } } 42
+	// equal { validate "apple" { one-of { "apple" "orange" "banana" } } } "apple"
+	// error { validate "pear" { one-of { "apple" "orange" "banana" } } }
+	// equal { validate dict { fruit: "orange" } { fruit: required one-of { "apple" "orange" "banana" } } } dict { fruit: "orange" }
+	// equal { validate { 1 2 } { collection min-count 2 max-count 2 } } { 1 2 }
+	// error { validate { 1 } { collection min-count 2 } }
+	// equal { validate list [ dict { city: "X" } ] { each { schema { city: required string } } } } list [ dict { city: "X" } ]
+	// equal { validate dict { source: "x" } { source: optional "" string sources: optional { } collection each { string } exclusive { 'source 'sources } } } dict { source: "x" sources: { } }
+	// error { validate dict { source: "x" sources: { } } { source: optional "" string sources: optional { } collection each { string } exclusive { 'source 'sources } } }
+	//
 	// Args:
 	// * data: Dictionary, Context, or List to validate
 	// * rules: Block containing validation rules

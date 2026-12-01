@@ -6,6 +6,7 @@ package evaldo
 import (
 	"bytes"
 	"fmt"
+	"github.com/mattn/go-runewidth"
 	"io"
 	"io/ioutil"
 	"strconv"
@@ -625,40 +626,7 @@ func markdownParagraphText(node *ast.Paragraph, source []byte) string {
 
 // wrapTextToWidth wraps text to fit within the specified width, properly handling line breaks
 func wrapTextToWidth(text string, width int) []string {
-	if width <= 0 {
-		return []string{text}
-	}
-
-	lines := strings.Split(text, "\n")
-	wrappedLines := make([]string, 0)
-
-	for _, line := range lines {
-		if len(line) <= width {
-			wrappedLines = append(wrappedLines, line)
-			continue
-		}
-
-		// Wrap long lines
-		for len(line) > width {
-			// Find the best break point (space or punctuation)
-			breakPoint := width
-			for i := width - 1; i >= width/2; i-- {
-				if line[i] == ' ' || line[i] == '\t' || line[i] == '-' {
-					breakPoint = i + 1
-					break
-				}
-			}
-
-			wrappedLines = append(wrappedLines, strings.TrimRight(line[:breakPoint], " \t"))
-			line = strings.TrimLeft(line[breakPoint:], " \t")
-		}
-
-		if len(line) > 0 {
-			wrappedLines = append(wrappedLines, line)
-		}
-	}
-
-	return wrappedLines
+	return strings.Split(runewidth.Wrap(text, max(1, width)), "\n")
 }
 
 // MarkdownDisplayItem represents a selectable markdown element with its type and content
@@ -704,7 +672,7 @@ func markdownDisplayItems(source string) []MarkdownDisplayItem {
 		width = 80 // Fallback default
 	}
 	// Reserve some space for display margins and cursor
-	displayWidth := width - 4
+	displayWidth := max(1, width-2)
 
 	doc := md.Parser().Parse(text.NewReader(sourceBytes))
 	items := make([]MarkdownDisplayItem, 0)
@@ -806,9 +774,7 @@ func markdownDisplayItems(source string) []MarkdownDisplayItem {
 				displayLines := make([]string, len(codeLines))
 				for i, line := range codeLines {
 					// Don't wrap code lines, just truncate if too long
-					if len(line) > displayWidth {
-						line = line[:displayWidth-3] + "..."
-					}
+					line = runewidth.Truncate(line, max(1, displayWidth-2), "~")
 					displayLines[i] = "  " + line // Indent code
 				}
 

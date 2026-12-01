@@ -39,6 +39,9 @@ func DisplayRyeValue(ps *env.ProgramState, arg0 env.Object, interactive bool) (e
 			}
 		}
 		switch bloc := arg0.(type) {
+		case *env.RyeCtx:
+			obj, _ := term.ExploreContext(bloc, ps.Idx)
+			return obj, ""
 		case env.Block:
 			obj, esc := term.DisplayBlock(bloc, ps.Idx)
 			if !esc {

@@ -310,6 +310,7 @@ func DisplayBlock(bloc env.Block, idx *env.Idxs) (env.Object, bool) {
 			CurUp(moveUp)
 		}
 		SaveCurPos()
+		cols := max(1, GetTerminalColumns())
 
 		totalLines := 0
 		// Print all items with cursor/selection highlighting
@@ -317,25 +318,25 @@ func DisplayBlock(bloc env.Block, idx *env.Idxs) (env.Object, bool) {
 			ClearLine()
 			if i == curr && selected[i] {
 				ColorBrRed()
-				termPrint("» ")
+				termPrint(tableFooter("» ", cols))
 			} else if selected[i] {
 				ColorBrYellow()
-				termPrint("  ")
+				termPrint(tableFooter("  ", cols))
 			} else if i == curr {
 				ColorBrGreen()
-				termPrint("» ")
+				termPrint(tableFooter("» ", cols))
 			} else {
-				termPrint(" ")
+				termPrint(tableFooter(" ", cols))
 			}
 			valueStr := DisplayValueText(v, idx, mode != 0)
-			termPrintln(valueStr)
+			termPrintln(fitEntry(valueStr, max(0, cols-2)))
 			// Count the actual number of lines this entry takes (including newlines in the value)
-			totalLines += strings.Count(valueStr, "\n") + 1
+			totalLines += 1
 			CloseProps()
 		}
 
 		// footer
-		termPrintln("space=toggle, enter=done, m=mode, esc=cancel")
+		termPrintln(tableFooter("space=toggle, enter=done, m=mode, esc=cancel", cols))
 		totalLines += 1
 		moveUp = totalLines
 
@@ -401,6 +402,7 @@ DODO:
 		CurUp(moveUp)
 	}
 	SaveCurPos()
+	cols := max(1, GetTerminalColumns())
 	start := currentPage * pageSize
 	end := start + pageSize
 	if end > totalItems {
@@ -416,15 +418,15 @@ DODO:
 			globalIdx := start + i
 			if i == localCurr && selected[globalIdx] {
 				ColorBrRed()
-				termPrint("» ")
+				termPrint(tableFooter("» ", cols))
 			} else if selected[globalIdx] {
 				ColorBrYellow()
-				termPrint("  ")
+				termPrint(tableFooter("  ", cols))
 			} else if i == localCurr {
 				ColorBrGreen()
-				termPrint("» ")
+				termPrint(tableFooter("» ", cols))
 			} else {
-				termPrint(" ")
+				termPrint(tableFooter(" ", cols))
 			}
 			var valueStr string
 			switch ob := v.(type) {
@@ -437,16 +439,16 @@ DODO:
 			default:
 				valueStr = fmt.Sprint(ob)
 			}
-			termPrintln(valueStr)
+			termPrintln(fitEntry(valueStr, max(0, cols-2)))
 			// Count the actual number of lines this entry takes (including newlines in the value)
-			totalLines += strings.Count(valueStr, "\n") + 1
+			totalLines += 1
 			CloseProps()
 		} else {
 			termPrintln("")
 			totalLines += 1
 		}
 	}
-	termPrintln(fmt.Sprintf("Page %d/%d (space=toggle, n=next, p=prev, m=mode)", currentPage+1, totalPages))
+	termPrintln(tableFooter(fmt.Sprintf("Page %d/%d (space=toggle, n=next, p=prev, m=mode)", currentPage+1, totalPages), cols))
 	totalLines += 1 // +1 for footer
 	moveUp = totalLines
 
@@ -976,34 +978,35 @@ DODO:
 		CurUp(moveUp)
 	}
 	SaveCurPos()
+	cols := max(1, GetTerminalColumns())
 	totalLines := 0
 	for ii, k := range keys {
 		v := bloc.Data[k]
 		ClearLine()
 		if ii == curr && selected[ii] {
 			ColorBrRed()
-			termPrint("» ")
+			termPrint(tableFooter("» ", cols))
 		} else if selected[ii] {
 			ColorBrYellow()
-			termPrint("  ")
+			termPrint(tableFooter("  ", cols))
 		} else if ii == curr {
 			ColorBrGreen()
-			termPrint("» ")
+			termPrint(tableFooter("» ", cols))
 		} else {
-			termPrint(" ")
+			termPrint(tableFooter(" ", cols))
 		}
 		Bold()
-		termPrint(k + ": ")
+
 		ResetBold()
 		valueStr := DisplayValueText(v, idx, mode != 0)
-		termPrintln(valueStr)
+		termPrintln(fitEntry(k+": "+valueStr, max(0, cols-2)))
 		// Count the actual number of lines this entry takes (including newlines in the value)
-		totalLines += strings.Count(valueStr, "\n") + 1
+		totalLines += 1
 		CloseProps()
 	}
 
 	// footer hint
-	termPrintln("space=toggle, enter=done, m=mode, esc=cancel")
+	termPrintln(tableFooter("space=toggle, enter=done, m=mode, esc=cancel", cols))
 	totalLines += 1
 	moveUp = totalLines
 
@@ -1086,6 +1089,7 @@ DODO:
 		CurUp(moveUp)
 	}
 	SaveCurPos()
+	cols := max(1, GetTerminalColumns())
 	totalLines := 0
 	for ii, k := range bloc.Uplink.GetColumnNames() {
 		// for k, v := range bloc.Data {
@@ -1094,17 +1098,17 @@ DODO:
 		if ii == curr {
 			ColorBrGreen()
 			Bold()
-			termPrint("\u00bb ")
+			termPrint(tableFooter("\u00bb ", cols))
 		} else {
-			termPrint(" ")
+			termPrint(tableFooter(" ", cols))
 		}
 		Bold()
-		termPrint(k + ": ")
+
 		ResetBold()
 		valueStr := DisplayValueText(v, idx, mode != 0)
-		termPrintln(valueStr)
+		termPrintln(fitEntry(k+": "+valueStr, max(0, cols-2)))
 		// Count the actual number of lines this entry takes (including newlines in the value)
-		totalLines += strings.Count(valueStr, "\n") + 1
+		totalLines += 1
 		CloseProps()
 		// term.CurUp(1)
 	}
@@ -1177,7 +1181,7 @@ func DisplayTable(bloc env.Table, idx *env.Idxs) (env.Object, bool) {
 		totalPages = 1
 	}
 
-	widths := TableDisplayWidths(bloc, idx, false)
+	natural := TableDisplayWidths(bloc, idx, false)
 
 	// Track multi-selection across modes/pages
 	selected := map[int]bool{}
@@ -1199,6 +1203,8 @@ func DisplayTable(bloc env.Table, idx *env.Idxs) (env.Object, bool) {
 		SaveCurPos()
 
 		// Keep cursor and selection behavior here; share table layout with display.
+		cols := max(1, GetTerminalColumns())
+		widths := fitTable(natural, cols)
 		RenderTableHeader(os.Stdout, bloc.Cols, widths)
 
 		// Print all rows with cursor highlighting and selection state (color only)
@@ -1220,7 +1226,7 @@ func DisplayTable(bloc env.Table, idx *env.Idxs) (env.Object, bool) {
 		}
 
 		// Footer with legend
-		termPrintln("space=toggle, enter=done, m=mode, esc=cancel")
+		termPrintln(tableFooter("space=toggle, enter=done, m=mode, esc=cancel", cols))
 
 		moveUp = totalItems + 3 // rows + header + separator line + footer
 
@@ -1295,6 +1301,8 @@ DODO:
 	displayedItems := end - start
 
 	// Print the same header as the non-interactive display.
+	cols := max(1, GetTerminalColumns())
+	widths := fitTable(natural, cols)
 	RenderTableHeader(os.Stdout, bloc.Cols, widths)
 
 	// Print rows and clear extra lines
@@ -1319,7 +1327,7 @@ DODO:
 	}
 
 	// Print footer
-	termPrintln(fmt.Sprintf("Page %d/%d (space=toggle, n=next, p=prev, m=mode)", currentPage+1, totalPages))
+	termPrintln(tableFooter(fmt.Sprintf("Page %d/%d (space=toggle, n=next, p=prev, m=mode)", currentPage+1, totalPages), cols))
 
 	moveUp = pageSize + 3 // rows + header + sep + footer
 
@@ -1942,6 +1950,7 @@ func DisplayMarkdown(items []env.Object, idx *env.Idxs) (env.Object, bool) {
 			CurUp(moveUp)
 		}
 		SaveCurPos()
+		cols := max(1, GetTerminalColumns())
 
 		totalLines := 0
 		// Print all items with cursor highlighting
@@ -1950,9 +1959,9 @@ func DisplayMarkdown(items []env.Object, idx *env.Idxs) (env.Object, bool) {
 			if i == curr {
 				ColorBrGreen()
 				Bold()
-				termPrint("» ")
+				termPrint(tableFooter("» ", cols))
 			} else {
-				termPrint("  ")
+				termPrint(tableFooter("  ", cols))
 			}
 
 			var valueStr string
@@ -1966,9 +1975,9 @@ func DisplayMarkdown(items []env.Object, idx *env.Idxs) (env.Object, bool) {
 			default:
 				valueStr = fmt.Sprint(ob)
 			}
-			termPrintln(valueStr)
+			termPrintln(fitEntry(valueStr, max(0, cols-2)))
 			// Count the actual number of lines this entry takes (including newlines in the value)
-			totalLines += strings.Count(valueStr, "\n") + 1
+			totalLines += 1
 			CloseProps()
 		}
 
@@ -2020,6 +2029,7 @@ DODO:
 		CurUp(moveUp)
 	}
 	SaveCurPos()
+	cols := max(1, GetTerminalColumns())
 	start := currentPage * pageSize
 	end := start + pageSize
 	if end > totalItems {
@@ -2037,9 +2047,9 @@ DODO:
 			if i == localCurr {
 				ColorBrGreen()
 				Bold()
-				termPrint("» ")
+				termPrint(tableFooter("» ", cols))
 			} else {
-				termPrint("  ")
+				termPrint(tableFooter("  ", cols))
 			}
 
 			var valueStr string
@@ -2053,9 +2063,9 @@ DODO:
 			default:
 				valueStr = fmt.Sprint(ob)
 			}
-			termPrintln(valueStr)
+			termPrintln(fitEntry(valueStr, max(0, cols-2)))
 			// Count the actual number of lines this entry takes
-			totalLines += strings.Count(valueStr, "\n") + 1
+			totalLines += 1
 			CloseProps()
 		} else {
 			// Empty line for incomplete pages
@@ -2065,8 +2075,8 @@ DODO:
 	}
 
 	// Footer with navigation info
-	termPrintln(fmt.Sprintf("Page %d/%d | ↑/↓: navigate, Enter: select, n/p: page, m: mode, Esc: exit",
-		currentPage+1, totalPages))
+	termPrintln(tableFooter(fmt.Sprintf("Page %d/%d | ↑/↓: navigate, Enter: select, n/p: page, m: mode, Esc: exit",
+		currentPage+1, totalPages), cols))
 	totalLines++
 
 	moveUp = totalLines
@@ -2225,6 +2235,7 @@ func DisplayMarkdownItems(items interface{}, idx *env.Idxs) (env.Object, bool) {
 			CurUp(moveUp)
 		}
 		SaveCurPos()
+		cols := max(1, GetTerminalColumns())
 
 		currentLine := 0
 		// Print all items with cursor highlighting
@@ -2249,16 +2260,16 @@ func DisplayMarkdownItems(items interface{}, idx *env.Idxs) (env.Object, bool) {
 					if isSelected {
 						ColorBrGreen()
 						Bold()
-						termPrint("» ")
+						termPrint(tableFooter("» ", cols))
 					} else {
-						termPrint("  ")
+						termPrint(tableFooter("  ", cols))
 					}
 				} else {
 					// Continuation lines get indented
-					termPrint("  ")
+					termPrint(tableFooter("  ", cols))
 				}
 
-				termPrintln(line)
+				termPrintln(fitMarkdownLine(line, max(0, cols-2)))
 				CloseProps()
 				currentLine++
 			}
@@ -2330,49 +2341,26 @@ DODO:
 		CurUp(moveUp)
 	}
 	SaveCurPos()
+	cols := max(1, GetTerminalColumns())
 
-	// Simple item-based pagination
-	// Calculate which items fit on current page based on their total display lines
-	visibleItems := make([]int, 0)
-	currentLines := 0
-	start := 0
-
-	// Find the starting item for this page by skipping previous pages
-	skipLines := currentPage * pageSize
-	currentDisplayLine := 0
-
-	// Find start item
-	for i := 0; i < totalItems; i++ {
-		itemLinesWithSpacing := itemDisplayCounts[i]
-		if i < totalItems-1 {
-			itemLinesWithSpacing++ // Add spacing
-		}
-
-		if currentDisplayLine+itemLinesWithSpacing <= skipLines {
-			currentDisplayLine += itemLinesWithSpacing
-			start = i + 1
-		} else {
+	// Intersect this page with each item's line range. Long paragraphs can
+	// span several pages without losing their selection identity.
+	visibleItems := []int{}
+	firstOffset := 0
+	pos := 0
+	pageStart := currentPage * pageSize
+	for i, count := range itemDisplayCounts {
+		if pos >= pageStart+pageSize {
 			break
 		}
-	}
-
-	// Find items that fit on current page
-	currentLines = 0
-	for i := start; i < totalItems && currentLines < pageSize; i++ {
-		itemLines := itemDisplayCounts[i]
-		spacingLine := 0
-		if i < totalItems-1 {
-			spacingLine = 1
-		}
-
-		if currentLines+itemLines+spacingLine <= pageSize {
+		if pos+count > pageStart {
+			if len(visibleItems) == 0 {
+				firstOffset = max(0, pageStart-pos)
+			}
 			visibleItems = append(visibleItems, i)
-			currentLines += itemLines + spacingLine
-		} else {
-			break
 		}
+		pos += count + 1
 	}
-
 	displayedItems := len(visibleItems)
 
 	// Ensure localCurr is within bounds
@@ -2406,7 +2394,9 @@ DODO:
 			}
 		}
 
-		// Display the item
+		if idx == 0 && firstOffset > 0 {
+			displayLines = displayLines[min(firstOffset, len(displayLines)):]
+		}
 		for lineIdx, line := range displayLines {
 			if currentLineInPage >= pageSize {
 				break // Stop if we run out of space
@@ -2419,20 +2409,20 @@ DODO:
 				if isSelected {
 					ColorBrGreen()
 					Bold()
-					termPrint("» ")
+					termPrint(tableFooter("» ", cols))
 				} else {
-					termPrint("  ")
+					termPrint(tableFooter("  ", cols))
 				}
 			} else {
 				// Continuation lines get indented
-				termPrint("  ")
+				termPrint(tableFooter("  ", cols))
 			}
 
 			if isSelected {
 				ColorBrGreen()
 			}
 
-			termPrintln(line)
+			termPrintln(fitMarkdownLine(line, max(0, cols-2)))
 			CloseProps()
 			currentLineInPage++
 		}
@@ -2452,7 +2442,7 @@ DODO:
 	}
 
 	// Print footer showing page info
-	termPrintln(fmt.Sprintf("Page %d/%d (n=next, p=prev, Enter=select)", currentPage+1, totalPages))
+	termPrintln(tableFooter(fmt.Sprintf("Page %d/%d (n=next, p=prev, Enter=select)", currentPage+1, totalPages), cols))
 	moveUp = pageSize + 1
 
 	defer func() {

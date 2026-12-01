@@ -669,48 +669,15 @@ func coerceToType(value env.Object, valueType string, es *env.ProgramState) (env
 	}
 }
 
-// validateWithCheck runs the check block against a value
+// validateWithCheck runs the check block against a value using the same
+// predicate semantics and evaluator-state isolation as the validation dialect.
 func validateWithCheck(es *env.ProgramState, value env.Object, spec *ArgSpec) error {
 	if spec.CheckBlock == nil {
 		return nil
 	}
-
-	// Save current series position
-	ser := es.Ser
-
-	// Create a copy of the block series for evaluation
-	blockSer := spec.CheckBlock.Series
-	blockSer.Reset()
-	es.Ser = blockSer
-
-	// Evaluate block with value injected
-	evaldo.EvalBlockInj(es, value, true)
-
-	// Restore series
-	es.Ser = ser
-
-	// Check for error during evaluation
-	if es.ErrorFlag {
-		es.ErrorFlag = false
-		errMsg := spec.CheckError
-		if errMsg == "" {
-			errMsg = "validation failed"
-		}
-		return fmt.Errorf("%s", errMsg)
+	if evaldo.EvalValidationCondition(es, *spec.CheckBlock, value) {
+		return nil
 	}
-
-	// Check result - integer > 0 or truthy boolean means success
-	switch result := es.Res.(type) {
-	case env.Integer:
-		if result.Value > 0 {
-			return nil
-		}
-	case env.Boolean:
-		if result.Value {
-			return nil
-		}
-	}
-
 	errMsg := spec.CheckError
 	if errMsg == "" {
 		errMsg = "validation failed"

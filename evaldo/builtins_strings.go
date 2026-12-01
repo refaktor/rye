@@ -59,6 +59,53 @@ func trimRegex(s string, re *regexp.Regexp) string {
 	return trimRightRegex(trimLeftRegex(s, re), re)
 }
 
+// containsIn implements membership in either argument order. contains uses
+// collection-first order, while is-in uses value-first order.
+func containsIn(ps *env.ProgramState, collection env.Object, value env.Object, collectionArg, valueArg int, name string) env.Object {
+	switch s1 := collection.(type) {
+	case env.String:
+		switch s2 := value.(type) {
+		case env.String:
+			return *env.NewBoolean(strings.Contains(s1.Value, s2.Value))
+		default:
+			return MakeArgError(ps, valueArg, []env.Type{env.StringType}, name)
+		}
+	case env.Block:
+		switch value := value.(type) {
+		case env.Object:
+			return *env.NewBoolean(util.ContainsVal(ps, s1.Series.S, value))
+		default:
+			return MakeArgError(ps, valueArg, []env.Type{}, name)
+		}
+	case env.List:
+		switch v := value.(type) {
+		case env.Integer:
+			for i := 0; i < len(s1.Data); i++ {
+				if s1.Data[i] == v.Value {
+					return *env.NewBoolean(true)
+				}
+			}
+			return *env.NewBoolean(false)
+		default:
+			return MakeArgError(ps, valueArg, []env.Type{env.IntegerType}, name)
+		}
+	case env.Bunch:
+		key, ok := env.BunchKey(value, ps.Idx)
+		if !ok {
+			return MakeArgError(ps, valueArg, []env.Type{env.StringType, env.WordType, env.TagwordType, env.IntegerType, env.DecimalType, env.BooleanType}, name)
+		}
+		return *env.NewBoolean(s1.Contains(key))
+	case *env.Bunch:
+		key, ok := env.BunchKey(value, ps.Idx)
+		if !ok {
+			return MakeArgError(ps, valueArg, []env.Type{env.StringType, env.WordType, env.TagwordType, env.IntegerType, env.DecimalType, env.BooleanType}, name)
+		}
+		return *env.NewBoolean(s1.Contains(key))
+	default:
+		return MakeArgError(ps, collectionArg, []env.Type{env.StringType, env.BlockType, env.ListType, env.BunchType}, name)
+	}
+}
+
 var builtins_string = map[string]*env.Builtin{
 
 	//
@@ -411,66 +458,27 @@ var builtins_string = map[string]*env.Builtin{
 		Doc:    "Checks if a string, block or list contains a specific value, returning true if found or false if not found.",
 		Pure:   true,
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			switch s1 := arg0.(type) {
-			//contains with string
-			case env.String:
-				switch s2 := arg1.(type) {
-				case env.String:
-					if strings.Contains(s1.Value, s2.Value) {
-						return *env.NewBoolean(true)
-					} else {
-						return *env.NewBoolean(false)
-					}
-				default:
-					return MakeArgError(ps, 2, []env.Type{env.StringType}, "contains")
-				}
-			//contains block
-			case env.Block:
-				switch value := arg1.(type) {
-				case env.Object:
-					if util.ContainsVal(ps, s1.Series.S, value) {
-						return *env.NewBoolean(true)
-					} else {
-						return *env.NewBoolean(false)
-					}
-				default:
-					return MakeArgError(ps, 2, []env.Type{}, "contains")
-				}
-			// contains list
-			case env.List:
-				switch value := arg1.(type) {
-				case env.Integer:
-					isListContains := false
-					for i := 0; i < len(s1.Data); i++ {
-						if s1.Data[i] == value.Value {
-							isListContains = true
-							break
-						}
-					}
-					if isListContains {
-						return *env.NewBoolean(true)
-					} else {
-						return *env.NewBoolean(false)
-					}
-				default:
-					return MakeArgError(ps, 2, []env.Type{env.IntegerType}, "contains")
-				}
-			// contains bunch
-			case env.Bunch:
-				key, ok := env.BunchKey(arg1, ps.Idx)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.StringType, env.WordType, env.TagwordType, env.IntegerType, env.DecimalType, env.BooleanType}, "contains")
-				}
-				return *env.NewBoolean(s1.Contains(key))
-			case *env.Bunch:
-				key, ok := env.BunchKey(arg1, ps.Idx)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.StringType, env.WordType, env.TagwordType, env.IntegerType, env.DecimalType, env.BooleanType}, "contains")
-				}
-				return *env.NewBoolean(s1.Contains(key))
-			default:
-				return MakeArgError(ps, 1, []env.Type{env.StringType, env.BlockType, env.ListType, env.BunchType}, "contains")
-			}
+			return containsIn(ps, arg0, arg1, 1, 2, "contains")
+		},
+	},
+	// Tests:
+	// equal { "xo" .is-in "...xoxo..." } true
+	// equal { "lol" .is-in "...xoxo..." } false
+	// equal { "xoxo" .is-in { ".." "xoxo" ".." } } true
+	// equal { 2 .is-in list { 1 2 3 } } true
+	// equal { 4 .is-in list { 1 2 3 } } false
+	// Args:
+	// * value: Value to search for
+	// * collection: String, block or list to search in
+	// Returns:
+	// * true if the value is in the collection, false otherwise
+	"is-in": {
+		Effect: env.EffNone,
+		Argsn:  2,
+		Doc:    "Checks if a value is in a string, block, list or bunch. This is the value-first reverse of contains.",
+		Pure:   true,
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			return containsIn(ps, arg1, arg0, 2, 1, "is-in")
 		},
 	},
 	// Tests:

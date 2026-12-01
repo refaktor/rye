@@ -588,12 +588,7 @@ func (l *Lexer) NextToken() NoPEGToken {
 				l.readChar() // /
 				l.readChar() // /
 
-				// Read the rest of the URI
-				for l.ch != 0 && !isTokenBoundary(l.ch) {
-					l.readChar()
-				}
-
-				return l.makeToken(NPEG_TOKEN_URI, l.input[l.tokenStart:l.pos])
+				return l.readURI()
 			}
 
 			if word.Type == NPEG_TOKEN_WORD && l.ch == '@' {
@@ -674,6 +669,37 @@ func isStandaloneDelimiter(ch byte) bool {
 // isTokenBoundary includes whitespace, EOF and the space-independent delimiters.
 func isTokenBoundary(ch byte) bool {
 	return isWhitespaceOrEOF(ch) || isStandaloneDelimiter(ch)
+}
+
+// readURI consumes a URI after its "://" prefix. Parentheses and square
+// brackets are valid URI characters, so scan them as balanced pairs. An
+// unmatched closing delimiter belongs to the surrounding Rye expression.
+func (l *Lexer) readURI() NoPEGToken {
+	closing := make([]byte, 0, 2)
+	for l.ch != 0 && !isWhitespaceCh(l.ch) {
+		switch l.ch {
+		case '(':
+			closing = append(closing, ')')
+			l.readChar()
+		case '[':
+			closing = append(closing, ']')
+			l.readChar()
+		case ')', ']':
+			if len(closing) == 0 || closing[len(closing)-1] != l.ch {
+				return l.makeToken(NPEG_TOKEN_URI, l.input[l.tokenStart:l.pos])
+			}
+			closing = closing[:len(closing)-1]
+			l.readChar()
+		case '{', '}', ',':
+			if len(closing) == 0 {
+				return l.makeToken(NPEG_TOKEN_URI, l.input[l.tokenStart:l.pos])
+			}
+			l.readChar()
+		default:
+			l.readChar()
+		}
+	}
+	return l.makeToken(NPEG_TOKEN_URI, l.input[l.tokenStart:l.pos])
 }
 
 // isSpecialChar checks if a character is a special character that should be treated as a separate token

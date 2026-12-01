@@ -59,6 +59,26 @@ func SQL_EvalBlock(es *env.ProgramState, mode int, values []any) (*env.ProgramSt
 	return es, values
 }
 
+// sqlDotwordText renders a Dotword as SQL syntax. Symbolic operators are
+// interned with a leading "_" (for example ".*" becomes "._*"), so restore the
+// original operator when it is in SQL-text form.
+func sqlDotwordText(dotword env.Dotword, idx *env.Idxs) string {
+	name := idx.GetWord(dotword.Index)
+	if len(name) > 1 && strings.HasPrefix(name, "_") {
+		switch name[1:] {
+		case "+", "-", "*", "/", "%", "!", "?", ".", "|", "<", ">", "=", "&", "^", "~",
+			"<<", ">>", "<-", "->", "-->", "<--", "=>", "<~", "~>",
+			">=", "<=", "<>", "<=>", "//", "..", "++", "--", "==", "!=", "/*", "*/":
+			name = name[1:]
+		}
+	}
+	text := "." + name
+	if dotword.Force == 1 {
+		text += "*"
+	}
+	return text
+}
+
 // SQL_EvalExpression evaluates a single SQL expression and converts Rye objects to SQL syntax
 // mode 1: SQLite (uses ? placeholders), mode 2: PostgreSQL (uses $1, $2, etc. placeholders)
 func SQL_EvalExpression(es *env.ProgramState, vals []any, mode int) (*env.ProgramState, string, []any) {
@@ -71,8 +91,23 @@ func SQL_EvalExpression(es *env.ProgramState, vals []any, mode int) (*env.Progra
 		return es, strconv.FormatFloat(obj.Value, 'f', 6, 64), vals
 	case env.String:
 		return es, "'" + obj.Value + "'", vals
+	case env.DataPath:
+		parts := make([]string, len(obj.Path))
+		for i, segment := range obj.Path {
+			parts[i] = segment.Print(*es.Idx)
+		}
+		return es, strings.Join(parts, "."), vals
 	case env.Word:
-		return es, es.Idx.GetWord(obj.Index), vals
+		word := es.Idx.GetWord(obj.Index)
+		// Keep qualified wildcard/column syntax such as o.* together. The
+		// loader separates "*" from the preceding word as a Dotword.
+		if next, ok := es.Ser.Peek().(env.Dotword); ok {
+			es.Ser.Pop()
+			return es, word + sqlDotwordText(next, es.Idx), vals
+		}
+		return es, word, vals
+	case env.Dotword:
+		return es, sqlDotwordText(obj, es.Idx), vals
 	case env.Opword:
 		return es, es.Idx.GetWord(obj.Index)[1:], vals
 	case env.Pipeword:

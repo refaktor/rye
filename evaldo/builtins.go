@@ -211,6 +211,29 @@ func MakeRyeError(env1 *env.ProgramState, val env.Object, er *env.Error) *env.Er
 	}
 }
 
+func modifyWordValue(ps *env.ProgramState, ctx env.Context, idx int, val env.Object, name string) bool {
+	var result env.ModResult
+	var existingType env.Type
+	if rctx, ok := ctx.(*env.RyeCtx); ok {
+		result, existingType = rctx.ModWithInfo(idx, val)
+	} else if ctx.Mod(idx, val) {
+		result = env.ModOK
+	} else {
+		result = env.ModErrConstant
+	}
+	switch result {
+	case env.ModOK:
+		return true
+	case env.ModErrConstant:
+		ps.FailureFlag = true
+		ps.Res = env.NewError("Cannot modify constant `" + ps.Idx.GetWord(idx) + "`. Use `var` or a mod-word for a variable.")
+	case env.ModErrTypeMismatch:
+		ps.FailureFlag = true
+		ps.Res = env.NewError("Cannot change type of variable `" + ps.Idx.GetWord(idx) + "` from `" + ps.Idx.GetWord(int(existingType)) + "` to `" + ps.Idx.GetWord(int(env.EffectiveType(val))) + "`.")
+	}
+	return false
+}
+
 func makeError(env1 *env.ProgramState, msg string) *env.Error {
 	env1.FailureFlag = true
 	return env.NewError(msg)
@@ -1106,9 +1129,8 @@ var builtins = map[string]*env.Builtin{
 				val, found, ctx := ps.Ctx.Get2(arg.Index)
 				if found {
 					// Attempt to modify the word
-					if ok := ctx.Mod(arg.Index, arg0); !ok {
-						ps.FailureFlag = true
-						return env.NewError("cannot modify constant '" + ps.Idx.GetWord(arg.Index) + "'', use 'var' or mod-word for a variable'")
+					if !modifyWordValue(ps, ctx, arg.Index, arg0, "change!") {
+						return ps.Res
 					}
 
 					if arg0.GetKind() == val.GetKind() && arg0.Inspect(*ps.Idx) == val.Inspect(*ps.Idx) {
@@ -1152,9 +1174,8 @@ var builtins = map[string]*env.Builtin{
 				val, found, ctx := ps.Ctx.Get2(arg.Index)
 				if found {
 					// Attempt to modify the word
-					if ok := ctx.Mod(arg.Index, arg0); !ok {
-						ps.FailureFlag = true
-						return env.NewError("cannot modify constant '" + ps.Idx.GetWord(arg.Index) + "'', use 'var' or mod-word for a variable'")
+					if !modifyWordValue(ps, ctx, arg.Index, arg0, "change!") {
+						return ps.Res
 					}
 
 					if arg0.GetKind() == val.GetKind() && arg0.Inspect(*ps.Idx) == val.Inspect(*ps.Idx) {
@@ -1207,9 +1228,8 @@ var builtins = map[string]*env.Builtin{
 							oldValue, exists := ps.Ctx.GetCurrent(word.Index)
 
 							// if it exists then we set it to word from words
-							if ok := ps.Ctx.Mod(word.Index, val); !ok {
-								ps.FailureFlag = true
-								return env.NewError("cannot modify constant '" + ps.Idx.GetWord(word.Index) + "'', use 'var' or mod-word for a variable'")
+							if !modifyWordValue(ps, ps.Ctx, word.Index, val, "set") {
+								return ps.Res
 							} else {
 								// Trigger observers if the variable was successfully modified
 								if exists && ps.Ctx.IsVariable(word.Index) {
@@ -1232,9 +1252,8 @@ var builtins = map[string]*env.Builtin{
 				// Get old value and context for observer notification
 				oldValue, found, ctx := ps.Ctx.Get2(words.Index)
 
-				if ok := ctx.Mod(words.Index, arg0); !ok {
-					ps.FailureFlag = true
-					return env.NewError("cannot modify constant '" + ps.Idx.GetWord(words.Index) + "'', use 'var' or mod-word for a variable'")
+				if !modifyWordValue(ps, ctx, words.Index, arg0, "set") {
+					return ps.Res
 				} else {
 					// Trigger observers if the variable was successfully modified
 					// Use the correct context (ctx) where the variable was actually found and modified

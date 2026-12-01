@@ -662,20 +662,50 @@ func (e *RyeCtx) Mod(word int, val Object) bool {
 	return result == ModOK
 }
 
-// ModWithInfo modifies a word and returns detailed information about the result
-// Returns (ModResult, existingType) where existingType is the type of the existing value if there's a mismatch
+// emptyTypeOf returns the declared type of a typed empty failure value.
+func emptyTypeOf(val Object) (Type, bool) {
+	switch v := val.(type) {
+	case Error:
+		if v.Status == ErrorStatusEmpty {
+			return v.EmptyType, true
+		}
+	case *Error:
+		if v != nil && v.Status == ErrorStatusEmpty {
+			return v.EmptyType, true
+		}
+	}
+	return 0, false
+}
+
+// effectiveType is the type a value contributes to variable constancy.
+// A typed empty contributes its declared underlying type; all other values
+// contribute their ordinary Type().
+func effectiveType(val Object) Type {
+	if typ, ok := emptyTypeOf(val); ok {
+		return typ
+	}
+	return val.Type()
+}
+
+// EffectiveType returns the type a value contributes to variable constancy.
+func EffectiveType(val Object) Type { return effectiveType(val) }
+
+func assignmentTypesCompatible(existing Object, next Object) bool {
+	return effectiveType(existing) == effectiveType(next)
+}
+
+// ModWithInfo modifies a word and returns detailed information about the result.
+// Returns (ModResult, existingType) where existingType is the type of the existing value if there's a mismatch.
 func (e *RyeCtx) ModWithInfo(word int, val Object) (ModResult, Type) {
-	if _, exists := e.state[word]; exists {
+	if existingVal, exists := e.state[word]; exists {
 		// Word exists, check if it's a variable
 		if !e.varFlags[word] {
 			// Cannot modify constants
 			return ModErrConstant, 0
 		}
-		// bug ... Mod retuns always false, even if error is different type of value than previous
-		// Type check - compare Object.Type()
-		//if existingVal.Type() != val.Type() {
-		//	return ModErrTypeMismatch, existingVal.Type()
-		//}
+		if !assignmentTypesCompatible(existingVal, val) {
+			return ModErrTypeMismatch, effectiveType(existingVal)
+		}
 	} else {
 		// Word doesn't exist, create it as a variable
 		e.MarkAsVariable(word)

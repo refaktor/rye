@@ -2085,8 +2085,25 @@ type Error struct {
 	Message     string
 	Parent      *Error
 	Values      map[string]Object
+	EmptyType   Type // underlying type for Status == ErrorStatusEmpty
 	CodeContext *RyeCtx
 	CodeBlock   TSeries
+}
+
+// ErrorStatusEmpty marks a typed empty placeholder. It behaves like an Error
+// value but a variable holding it may later be changed to the stored type.
+const ErrorStatusEmpty = 100001
+
+func NewEmptyError(typ Type) *Error {
+	return &Error{
+		Status:    ErrorStatusEmpty,
+		Message:   "empty " + strings.ToLower(NativeTypes[typ]),
+		EmptyType: typ,
+	}
+}
+
+func (i Error) IsEmpty() bool {
+	return i.Status == ErrorStatusEmpty
 }
 
 func (i Error) Type() Type {
