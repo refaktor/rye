@@ -294,6 +294,8 @@ func RenderMarkdownItems(w io.Writer, items []interface{}) {
 // RenderValue writes every entry without cursor control, pagination or input.
 func RenderValue(w io.Writer, value env.Object, idx *env.Idxs) {
 	switch v := value.(type) {
+	case *env.RyeCtx:
+		renderContext(w, v, idx)
 	case env.Block:
 		cols := writerColumns(w)
 		for _, item := range v.Series.GetAll() {
