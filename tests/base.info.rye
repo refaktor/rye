@@ -8841,6 +8841,8 @@ section "Column level functions" "Read, rename, add, drop, or transform table co
 	{
 		equal { tab: ref table { "name" "age" } { "Bob" 25 "Alice" 29 "Charlie" 19 }
 		tab .rename-column! "name" "first_name" , tab .header? } list { "first_name" "age" }
+		error { tab: ref table { "name" "age" } { "Bob" 25 }
+		tab .rename-column! "missing" "first_name" }
 	}
 
 	{

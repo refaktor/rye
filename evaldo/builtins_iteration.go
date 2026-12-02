@@ -1782,7 +1782,7 @@ var builtins_iteration = map[string]*env.Builtin{
 						newkey := newkeyStr.Value
 						entry, ok := newd[newkey]
 						if !ok {
-							newd[newkey] = env.NewList(make([]any, 0))
+							newd[newkey] = *env.NewList(make([]any, 0))
 							entry, ok = newd[newkey]
 							if !ok {
 								return MakeBuiltinError(ps, "Key not found in List.", "group")
@@ -1818,7 +1818,7 @@ var builtins_iteration = map[string]*env.Builtin{
 						newkey := newkeyStr.Value
 						entry, ok := newd[newkey]
 						if !ok {
-							newd[newkey] = env.NewList(make([]any, 0))
+							newd[newkey] = *env.NewList(make([]any, 0))
 							entry, ok = newd[newkey]
 							if !ok {
 								return MakeBuiltinError(ps, "Key not found in List.", "group")
