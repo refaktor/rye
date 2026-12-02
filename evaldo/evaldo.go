@@ -1401,14 +1401,13 @@ func validateFunctionSpec(fn env.Function, ps *env.ProgramState) bool {
 // CallFunction_CollectArgs calls a function by collecting arguments from the code stream.
 // Called from: EvalObject
 // Purpose: Main function caller in evaluator - collects args from code, sets up context, executes function body
-func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.Object, toLeft bool, ctx *env.RyeCtx, pipeSecond ...interface{}) {
+func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.Object, toLeft bool, ctx *env.RyeCtx, pipeSecond bool, firstVal env.Object, opword bool, dotword bool) {
 	if !validateFunctionSpec(fn, ps) {
 		return
 	}
 	if fn.Argsn > len(ps.Args) {
 		ps.Args = append(ps.Args, make([]int, fn.Argsn-len(ps.Args))...)
 	}
-	opword := false
 	// Track call depth for top-level vs function detection
 	ps.CallDepth++
 	// Check maximum call depth (stack overflow / recursion guard).
@@ -1436,34 +1435,18 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 		ps.CallDepth--
 	}()
 
-	// Handle optional pipeSecond and firstVal parameters
-	var pipeSecondFlag bool
-	var firstVal env.Object
-	if len(pipeSecond) >= 1 {
-		if ps, ok := pipeSecond[0].(bool); ok {
-			pipeSecondFlag = ps
-		}
-	}
-	if len(pipeSecond) >= 2 {
-		if fv, ok := pipeSecond[1].(env.Object); ok {
-			firstVal = fv
-		}
-	}
-	if len(pipeSecond) >= 3 {
-		if ow, ok := pipeSecond[2].(bool); ok {
-			opword = ow
-		}
-	}
-	// Note: dotword is intentionally not read here - user function arg collection
-	// always uses opword=false, dotword=false (see evalExprFn closure below).
+	// Note: dotword is accepted for signature symmetry with EvalObject but is
+	// not used. User function arg collection always uses opword=false,
+	// dotword=false so middle arguments keep right-to-left grouping.
+	_ = dotword
 
 	// Determine arg0 based on pipeSecond flag (same logic as CallBuiltin_CollectArgs)
 	var arg0 env.Object
-	if arg0_ != nil && !pipeSecondFlag {
+	if arg0_ != nil && !pipeSecond {
 		arg0 = arg0_
-	} else if firstVal != nil && pipeSecondFlag {
+	} else if firstVal != nil && pipeSecond {
 		arg0 = firstVal
-	} else if pipeSecondFlag && fn.Argsn > 0 {
+	} else if pipeSecond && fn.Argsn > 0 {
 		// When pipeSecond is true but firstVal is nil (non-generic word),
 		// evaluate the next expression to get arg0
 		if missingCallArgument(ps, 1, &fn) {
@@ -1484,13 +1467,13 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 	// Do not bind parameters until every argument has evaluated successfully.
 	// In particular, fn\inside uses fnCtx itself, so an aborted call must not
 	// overwrite words in the target context before its body has started.
-	argValues := make([]env.Object, fn.Argsn)
-	// For user functions, arg collection does NOT restrict further operators (opword=false, dotword=false).
-	// This matches the original behavior where CallFunction_CollectArgs always used opword=false,
-	// enabling right-to-left grouping of middle arguments (e.g. 6 <add> 12 2 <mul> 3 4 => 42).
-	// Removing PinMode makes dotwords symmetric: 6 .add 12 2 .mul 3 4 now also gives 42.
-	evalExprFn := func(ps *env.ProgramState, limited bool, _ bool) {
-		EvalExpression(ps, nil, false, limited, false, false)
+	// Avoid a heap slice for the common case of a few arguments.
+	var argBuf [8]env.Object
+	var argValues []env.Object
+	if fn.Argsn <= len(argBuf) {
+		argValues = argBuf[:fn.Argsn]
+	} else {
+		argValues = make([]env.Object, fn.Argsn)
 	}
 	if arg0 != nil {
 		if fn.Argsn > 0 {
@@ -1498,15 +1481,12 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 			argValues[ii] = arg0
 			ps.Args[ii] = index
 			ii = 1
-			if !toLeft {
-				// evalExprFn is already set to the non-restricting closure above
-			}
 		}
 	}
 
 	// Handle arg1 when pipeSecond is true (same logic as CallBuiltin_CollectArgs)
 	// When pipeSecond is true and arg0_ is provided, arg0_ should become arg1 (the second argument)
-	if arg0_ != nil && pipeSecondFlag && fn.Argsn > 1 && ii == 1 {
+	if arg0_ != nil && pipeSecond && fn.Argsn > 1 && ii == 1 {
 		if fn.Spec.Series.Len() > 1 {
 			index := fn.Spec.Series.Get(1).(env.Word).Index
 			argValues[1] = arg0_
@@ -1521,7 +1501,8 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 		if missingCallArgument(ps, i+1, &fn) {
 			return
 		}
-		evalExprFn(ps, true, opword)
+		// Collect args without restricting further operators (opword=false, dotword=false).
+		EvalExpression(ps, nil, false, true, false, false)
 		if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
 			return
 		}
@@ -2827,7 +2808,7 @@ func evalValsModeBlock(ps *env.ProgramState, block env.Block) {
 	ser := ps.Ser
 	defer func() { ps.Ser = ser }()
 	ps.Ser = block.Series
-	res := make([]env.Object, 0)
+	res := make([]env.Object, 0, ps.Ser.Len())
 	for ps.Ser.Pos() < ps.Ser.Len() {
 		EvalExpression_CollectArg(ps, false, false)
 		if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
@@ -2844,7 +2825,7 @@ func evalValsWithModeBlock(ps *env.ProgramState, block env.Block) {
 	ser := ps.Ser
 	defer func() { ps.Ser = ser }()
 	ps.Ser = block.Series
-	res := make([]env.Object, 0)
+	res := make([]env.Object, 0, ps.Ser.Len())
 	injnow := true
 	injVal := ps.Res // Use current result as injection value
 	for ps.Ser.Pos() < ps.Ser.Len() {
