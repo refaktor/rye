@@ -3117,13 +3117,17 @@ func DropColumns(ps *env.ProgramState, s env.Table, names []env.String) env.Obje
 
 // Drop one or more columns from a table, returning a new table
 func RenameColumn(ps *env.ProgramState, s *env.Table, oldName env.String, newName env.String) env.Object {
-	var colI int
+	colI := -1
 
 	for i, name := range s.Cols {
 		if name == oldName.Value {
 			colI = i
 			break
 		}
+	}
+
+	if colI == -1 {
+		return MakeBuiltinError(ps, fmt.Sprintf("column '%s' not found", oldName.Value), "rename-column")
 	}
 
 	s.Cols[colI] = newName.Value
