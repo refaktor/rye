@@ -3909,6 +3909,18 @@ func LeftJoin(ps *env.ProgramState, s1 env.Table, s2 env.Table, col1 string, col
 	return *nspr
 }
 
+func groupByKey(parts []string) string {
+	var b strings.Builder
+	for _, part := range parts {
+		// Length-prefix each part so values containing the separator cannot
+		// produce the same composite key as a different combination of values.
+		b.WriteString(strconv.Itoa(len(part)))
+		b.WriteByte(':')
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
 func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[string][]string) env.Object {
 	// Validate that all grouping columns exist
 	for _, col := range cols {
@@ -3918,6 +3930,9 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 	}
 
 	aggregatesByGroup := make(map[string]map[string]float64)
+	// Keep the original grouping values (not their stringified key parts) so
+	// the result table retains the source column types.
+	groupValues := make(map[string][]any)
 	// for avg counts
 	countByGroup := make(map[string]int)
 	// for concat results per group per agg column
@@ -3932,29 +3947,40 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 	for i, row := range s.Rows {
 		// Create composite key for multi-column grouping
 		groupKeyParts := make([]string, len(cols))
+		rowGroupValues := make([]any, len(cols))
 		for j, col := range cols {
 			groupingVal, err := s.GetRowValue(col, row)
 			if err != nil {
 				return MakeError(ps, fmt.Sprintf("Couldn't retrieve value at row %d (%s)", i, err))
 			}
 			var groupValStr string
+			var groupValType byte
 			switch val := groupingVal.(type) {
 			case env.String:
 				groupValStr = val.Value
+				groupValType = 's'
 			case string:
 				groupValStr = val
+				groupValType = 's'
 			case env.Integer:
 				groupValStr = strconv.Itoa(int(val.Value))
+				groupValType = 'i'
 			case int:
 				groupValStr = strconv.Itoa(val)
+				groupValType = 'i'
 			default:
 				return MakeBuiltinError(ps, "Grouping column value must be a string or number", "group-by")
 			}
-			groupKeyParts[j] = groupValStr
+			// Include the value type so that, for example, integer 1 and
+			// string "1" do not end up in the same group.
+			groupKeyParts[j] = string(groupValType) + ":" + groupValStr
+			rowGroupValues[j] = groupingVal
 		}
-		// Join with "|" separator to create unique composite key
-		groupKey := strings.Join(groupKeyParts, "|")
+		groupKey := groupByKey(groupKeyParts)
 
+		if _, ok := groupValues[groupKey]; !ok {
+			groupValues[groupKey] = rowGroupValues
+		}
 		if _, ok := aggregatesByGroup[groupKey]; !ok {
 			aggregatesByGroup[groupKey] = make(map[string]float64)
 		}
@@ -4065,11 +4091,8 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 
 	for groupKey, groupAggregates := range aggregatesByGroup {
 		newRow := make([]any, len(newCols))
-		// Split the composite key back into individual column values
-		groupKeyParts := strings.Split(groupKey, "|")
-		for i, part := range groupKeyParts {
-			newRow[i] = *env.NewString(part)
-		}
+		// Use the original grouping values so their types are preserved.
+		copy(newRow, groupValues[groupKey])
 
 		// Add aggregation results
 		for i, colName := range newCols[len(cols):] {
