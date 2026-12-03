@@ -292,11 +292,12 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { { "a" "abc" "ab" } |max\by { .length? } } "abc"
 	// equal { { 5 -3 2 -8 } |max\by { .math/abs } } -8
 	// equal { list { 1 3 2 } |max\by { * -10 } } 1
+	// equal { { "a" "abc" "ab" } |max\by ?length? } "abc"
 	// Args:
 	// * collection: Block or list of values
-	// * code: Block of code to transform each value for comparison
+	// * code: Block, builtin, or function to transform each value for comparison
 	// Returns:
-	// * the original value that produces the maximum result when transformed by the code block
+	// * the original value that produces the maximum result when transformed by the callable
 	"max\\by": {
 		Effect: env.EffIO,
 		Argsn:  2,
@@ -304,9 +305,10 @@ var builtins_collection = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch data := arg0.(type) {
 			case env.Block:
-				codeBlock, ok := arg1.(env.Block)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "max\\by")
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
+				default:
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "max\\by")
 				}
 
 				l := data.Series.Len()
@@ -316,22 +318,17 @@ var builtins_collection = map[string]*env.Builtin{
 
 				var maxValue env.Object
 				var maxResult env.Object
-				ser := ps.Ser
+				var lc LoopCaller
 
 				for i := 0; i < l; i++ {
 					currentValue := data.Series.Get(i)
 
-					// Evaluate the code block with the current value injected
-					ps.Ser = codeBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the key callable with the current value injected
+					currentResult := callCallable1(ps, arg1, currentValue, &lc)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "max\\by")
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during evaluation of code block", "max\\by")
 					}
-
-					currentResult := ps.Res
 
 					// Track the value that produces the maximum result
 					if maxResult == nil || greaterThanNew(currentResult, maxResult) {
@@ -340,12 +337,12 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 				}
 
-				ps.Ser = ser
 				return maxValue
 			case env.List:
-				codeBlock, ok := arg1.(env.Block)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "max\\by")
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
+				default:
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "max\\by")
 				}
 
 				l := len(data.Data)
@@ -355,22 +352,17 @@ var builtins_collection = map[string]*env.Builtin{
 
 				var maxValue env.Object
 				var maxResult env.Object
-				ser := ps.Ser
+				var lc LoopCaller
 
 				for i := 0; i < l; i++ {
 					currentValue := env.ToRyeValue(data.Data[i])
 
-					// Evaluate the code block with the current value injected
-					ps.Ser = codeBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the key callable with the current value injected
+					currentResult := callCallable1(ps, arg1, currentValue, &lc)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "max\\by")
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during evaluation of code block", "max\\by")
 					}
-
-					currentResult := ps.Res
 
 					// Track the value that produces the maximum result
 					if maxResult == nil || greaterThanNew(currentResult, maxResult) {
@@ -379,7 +371,6 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 				}
 
-				ps.Ser = ser
 				return maxValue
 			default:
 				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType}, "max\\by")
@@ -488,11 +479,12 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { { "a" "abc" "ab" } |min\by { .length? } } "a"
 	// equal { { 5 -3 2 -8 } |min\by { .math/abs } } 2
 	// equal { list { 3 1 2 } |min\by { * -10 } } 3
+	// equal { { "a" "abc" "ab" } |min\by ?length? } "a"
 	// Args:
 	// * collection: Block or list of values
-	// * code: Block of code to transform each value for comparison
+	// * code: Block, builtin, or function to transform each value for comparison
 	// Returns:
-	// * the original value that produces the minimum result when transformed by the code block
+	// * the original value that produces the minimum result when transformed by the callable
 	"min\\by": {
 		Effect: env.EffIO,
 		Argsn:  2,
@@ -500,9 +492,10 @@ var builtins_collection = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch data := arg0.(type) {
 			case env.Block:
-				codeBlock, ok := arg1.(env.Block)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "min\\by")
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
+				default:
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "min\\by")
 				}
 
 				l := data.Series.Len()
@@ -512,22 +505,17 @@ var builtins_collection = map[string]*env.Builtin{
 
 				var minValue env.Object
 				var minResult env.Object
-				ser := ps.Ser
+				var lc LoopCaller
 
 				for i := 0; i < l; i++ {
 					currentValue := data.Series.Get(i)
 
-					// Evaluate the code block with the current value injected
-					ps.Ser = codeBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the key callable with the current value injected
+					currentResult := callCallable1(ps, arg1, currentValue, &lc)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "min\\by")
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during evaluation of code block", "min\\by")
 					}
-
-					currentResult := ps.Res
 
 					// Track the value that produces the minimum result
 					if minResult == nil || greaterThanNew(minResult, currentResult) {
@@ -536,12 +524,12 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 				}
 
-				ps.Ser = ser
 				return minValue
 			case env.List:
-				codeBlock, ok := arg1.(env.Block)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "min\\by")
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
+				default:
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "min\\by")
 				}
 
 				l := len(data.Data)
@@ -551,22 +539,17 @@ var builtins_collection = map[string]*env.Builtin{
 
 				var minValue env.Object
 				var minResult env.Object
-				ser := ps.Ser
+				var lc LoopCaller
 
 				for i := 0; i < l; i++ {
 					currentValue := env.ToRyeValue(data.Data[i])
 
-					// Evaluate the code block with the current value injected
-					ps.Ser = codeBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the key callable with the current value injected
+					currentResult := callCallable1(ps, arg1, currentValue, &lc)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "min\\by")
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during evaluation of code block", "min\\by")
 					}
-
-					currentResult := ps.Res
 
 					// Track the value that produces the minimum result
 					if minResult == nil || greaterThanNew(minResult, currentResult) {
@@ -575,7 +558,6 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 				}
 
-				ps.Ser = ser
 				return minValue
 			default:
 				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType}, "min\\by")
@@ -657,9 +639,10 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { { "a" "abc" "ab" } |avg\by { .length? } } 2.0
 	// equal { { 10 20 30 } |avg\by { / 10 } } 2.0
 	// equal { list { 2 4 6 } |avg\by { + 1 } } 5.0
+	// equal { { 1 2 3 } |avg\by ?negate } -2.0
 	// Args:
 	// * collection: Block or list of values
-	// * code: Block of code to transform each value before averaging
+	// * code: Block, builtin, or function to transform each value before averaging
 	// Returns:
 	// * the average of all transformed results as a decimal
 	"avg\\by": {
@@ -669,9 +652,10 @@ var builtins_collection = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch data := arg0.(type) {
 			case env.Block:
-				codeBlock, ok := arg1.(env.Block)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "avg\\by")
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
+				default:
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "avg\\by")
 				}
 
 				l := data.Series.Len()
@@ -680,22 +664,17 @@ var builtins_collection = map[string]*env.Builtin{
 				}
 
 				var sum float64
-				ser := ps.Ser
+				var lc LoopCaller
 
 				for i := 0; i < l; i++ {
 					currentValue := data.Series.Get(i)
 
-					// Evaluate the code block with the current value injected
-					ps.Ser = codeBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the key callable with the current value injected
+					currentResult := callCallable1(ps, arg1, currentValue, &lc)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "avg\\by")
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during evaluation of code block", "avg\\by")
 					}
-
-					currentResult := ps.Res
 
 					// Add the result to the sum
 					switch val := currentResult.(type) {
@@ -704,17 +683,16 @@ var builtins_collection = map[string]*env.Builtin{
 					case env.Decimal:
 						sum += val.Value
 					default:
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Block should return integer or decimal", "avg\\by")
 					}
 				}
 
-				ps.Ser = ser
 				return *env.NewDecimal(sum / float64(l))
 			case env.List:
-				codeBlock, ok := arg1.(env.Block)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "avg\\by")
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
+				default:
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "avg\\by")
 				}
 
 				l := len(data.Data)
@@ -723,22 +701,17 @@ var builtins_collection = map[string]*env.Builtin{
 				}
 
 				var sum float64
-				ser := ps.Ser
+				var lc LoopCaller
 
 				for i := 0; i < l; i++ {
 					currentValue := env.ToRyeValue(data.Data[i])
 
-					// Evaluate the code block with the current value injected
-					ps.Ser = codeBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the key callable with the current value injected
+					currentResult := callCallable1(ps, arg1, currentValue, &lc)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "avg\\by")
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during evaluation of code block", "avg\\by")
 					}
-
-					currentResult := ps.Res
 
 					// Add the result to the sum
 					switch val := currentResult.(type) {
@@ -747,12 +720,10 @@ var builtins_collection = map[string]*env.Builtin{
 					case env.Decimal:
 						sum += val.Value
 					default:
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Block should return integer or decimal", "avg\\by")
 					}
 				}
 
-				ps.Ser = ser
 				return *env.NewDecimal(sum / float64(l))
 			default:
 				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType}, "avg\\by")
@@ -838,9 +809,10 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { { "a" "abc" "ab" } |sum\by { .length? } } 6
 	// equal { { 1.5 2.5 3.5 } |sum\by { * 2 } } 15.0
 	// equal { list { 1 2 3 4 } |sum\by { + 10 } } 50
+	// equal { { 1 2 3 } |sum\by ?negate } -6
 	// Args:
 	// * collection: Block or list of values
-	// * code: Block of code to transform each value before summing
+	// * code: Block, builtin, or function to transform each value before summing
 	// Returns:
 	// * the sum of all transformed results (integer if all results are integers, decimal otherwise)
 	"sum\\by": {
@@ -850,9 +822,10 @@ var builtins_collection = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch data := arg0.(type) {
 			case env.Block:
-				codeBlock, ok := arg1.(env.Block)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "sum\\by")
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
+				default:
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "sum\\by")
 				}
 
 				l := data.Series.Len()
@@ -862,22 +835,17 @@ var builtins_collection = map[string]*env.Builtin{
 
 				var sum float64
 				onlyInts := true
-				ser := ps.Ser
+				var lc LoopCaller
 
 				for i := 0; i < l; i++ {
 					currentValue := data.Series.Get(i)
 
-					// Evaluate the code block with the current value injected
-					ps.Ser = codeBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the key callable with the current value injected
+					currentResult := callCallable1(ps, arg1, currentValue, &lc)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "sum\\by")
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during evaluation of code block", "sum\\by")
 					}
-
-					currentResult := ps.Res
 
 					// Add the result to the sum
 					switch val := currentResult.(type) {
@@ -887,21 +855,20 @@ var builtins_collection = map[string]*env.Builtin{
 						sum += val.Value
 						onlyInts = false
 					default:
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Block should return integer or decimal", "sum\\by")
 					}
 				}
 
-				ps.Ser = ser
 				if onlyInts {
 					return *env.NewInteger(int64(sum))
 				} else {
 					return *env.NewDecimal(sum)
 				}
 			case env.List:
-				codeBlock, ok := arg1.(env.Block)
-				if !ok {
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "sum\\by")
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
+				default:
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "sum\\by")
 				}
 
 				l := len(data.Data)
@@ -911,22 +878,17 @@ var builtins_collection = map[string]*env.Builtin{
 
 				var sum float64
 				onlyInts := true
-				ser := ps.Ser
+				var lc LoopCaller
 
 				for i := 0; i < l; i++ {
 					currentValue := env.ToRyeValue(data.Data[i])
 
-					// Evaluate the code block with the current value injected
-					ps.Ser = codeBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the key callable with the current value injected
+					currentResult := callCallable1(ps, arg1, currentValue, &lc)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "sum\\by")
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during evaluation of code block", "sum\\by")
 					}
-
-					currentResult := ps.Res
 
 					// Add the result to the sum
 					switch val := currentResult.(type) {
@@ -936,12 +898,10 @@ var builtins_collection = map[string]*env.Builtin{
 						sum += val.Value
 						onlyInts = false
 					default:
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Block should return integer or decimal", "sum\\by")
 					}
 				}
 
-				ps.Ser = ser
 				if onlyInts {
 					return *env.NewInteger(int64(sum))
 				} else {
@@ -1912,9 +1872,10 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { sort\by { 6 12 1 } fn { a b } { a > b } } { 12 6 1 }
 	// equal { sort\by { { x 6 } { x 12 } { x 1 } } fn { a b } { second a |< second b } } { { x 1 } { x 6 } { x 12 } }
 	// equal { sort\by list { 5 3 1 4 } fn { a b } { a > b } } list { 5 4 3 1 }
+	// equal { sort\by { 6 12 1 } ?greater } { 12 6 1 }
 	// Args:
 	// * collection: Block or list to sort
-	// * comparator: Function that takes two arguments and returns a truthy value if they are in the correct order
+	// * comparator: Function or builtin that takes two arguments and returns a truthy value if they are in the correct order
 	// Returns:
 	// * a new collection with items sorted according to the comparator function
 	"sort\\by": { // TODO -- make sort (not in place) and  decide if sort will only work on ref
@@ -1925,7 +1886,7 @@ var builtins_collection = map[string]*env.Builtin{
 			switch block := arg0.(type) {
 			case env.Block:
 				switch fn := arg1.(type) {
-				case env.Function:
+				case env.Function, env.Builtin:
 					// Validate that the collection is not empty
 					if len(block.Series.S) == 0 {
 						return *env.NewBlock(*env.NewTSeries([]env.Object{}))
@@ -1955,11 +1916,11 @@ var builtins_collection = map[string]*env.Builtin{
 
 					return *env.NewBlock(*env.NewTSeries(copied))
 				default:
-					return MakeArgError(ps, 2, []env.Type{env.FunctionType}, "sort\\by")
+					return MakeArgError(ps, 2, []env.Type{env.FunctionType, env.BuiltinType}, "sort\\by")
 				}
 			case env.List:
 				switch fn := arg1.(type) {
-				case env.Function:
+				case env.Function, env.Builtin:
 					// Validate that the collection is not empty
 					if len(block.Data) == 0 {
 						return *env.NewList([]any{})
@@ -1989,7 +1950,7 @@ var builtins_collection = map[string]*env.Builtin{
 
 					return *env.NewList(copied)
 				default:
-					return MakeArgError(ps, 2, []env.Type{env.FunctionType}, "sort\\by")
+					return MakeArgError(ps, 2, []env.Type{env.FunctionType, env.BuiltinType}, "sort\\by")
 				}
 			default:
 				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType}, "sort\\by", arg0)
@@ -2003,9 +1964,11 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { sort\by\key { { x 6 } { x 12 } { x 1 } } { .second } } { { x 1 } { x 6 } { x 12 } }
 	// equal { sort\by\key { "abc" "a" "ab" } { .length? } } { "a" "ab" "abc" }
 	// equal { sort\by\key list { 5 3 1 4 } { * -1 } } list { 5 4 3 1 }
+	// equal { sort\by\key { "abc" "a" "ab" } ?length? } { "a" "ab" "abc" }
+	// equal { sort\by\key { 6 12 1 } fn { x } { * x -1 } } { 12 6 1 }
 	// Args:
 	// * collection: Block or list to sort
-	// * key-fn: Block of code that transforms each value to a sortable key (evaluated once per element)
+	// * key-fn: Block, builtin, or function that transforms each value to a sortable key (evaluated once per element)
 	// Returns:
 	// * a new collection with items sorted according to the computed keys
 	"sort\\by\\key": {
@@ -2015,8 +1978,8 @@ var builtins_collection = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch block := arg0.(type) {
 			case env.Block:
-				switch keyBlock := arg1.(type) {
-				case env.Block:
+				switch keyFn := arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
 					// Validate that the collection is not empty
 					if len(block.Series.S) == 0 {
 						return *env.NewBlock(*env.NewTSeries([]env.Object{}))
@@ -2034,27 +1997,22 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 
 					items := make([]indexedItem, len(copied))
-					ser := ps.Ser
+					var lc LoopCaller
 
 					for i, val := range copied {
-						// Evaluate the key function with the current value
-						ps.Ser = keyBlock.Series
-						ps.Ser.SetPos(0)
-						EvalBlockInj(ps, val, true)
+						// Evaluate the key callable with the current value
+						key := callCallable1(ps, keyFn, val, &lc)
 
 						if ps.ErrorFlag || ps.FailureFlag {
-							ps.Ser = ser
 							return MakeBuiltinError(ps, "Error during key evaluation", "sort\\by\\key")
 						}
 
 						items[i] = indexedItem{
 							value: val,
-							key:   ps.Res,
+							key:   key,
 							index: i,
 						}
 					}
-
-					ps.Ser = ser
 
 					// Phase 2: Sort using native comparison on cached keys (O(n log n))
 					sort.SliceStable(items, func(i, j int) bool {
@@ -2073,8 +2031,8 @@ var builtins_collection = map[string]*env.Builtin{
 					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "sort\\by\\key")
 				}
 			case env.List:
-				switch keyBlock := arg1.(type) {
-				case env.Block:
+				switch keyFn := arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
 					// Validate that the collection is not empty
 					if len(block.Data) == 0 {
 						return *env.NewList([]any{})
@@ -2092,29 +2050,24 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 
 					items := make([]indexedItem, len(copied))
-					ser := ps.Ser
+					var lc LoopCaller
 
 					for i, val := range copied {
 						ryeVal := env.ToRyeValue(val)
 
-						// Evaluate the key function with the current value
-						ps.Ser = keyBlock.Series
-						ps.Ser.SetPos(0)
-						EvalBlockInj(ps, ryeVal, true)
+						// Evaluate the key callable with the current value
+						key := callCallable1(ps, keyFn, ryeVal, &lc)
 
 						if ps.ErrorFlag || ps.FailureFlag {
-							ps.Ser = ser
 							return MakeBuiltinError(ps, "Error during key evaluation", "sort\\by\\key")
 						}
 
 						items[i] = indexedItem{
 							value: val,
-							key:   ps.Res,
+							key:   key,
 							index: i,
 						}
 					}
-
-					ps.Ser = ser
 
 					// Phase 2: Sort using native comparison on cached keys (O(n log n))
 					sort.SliceStable(items, func(i, j int) bool {
@@ -2166,6 +2119,84 @@ var builtins_collection = map[string]*env.Builtin{
 				return *env.NewString(unique)
 			default:
 				return MakeArgError2(ps, 1, []env.Type{env.ListType, env.BlockType, env.StringType}, "unique", arg0)
+			}
+		},
+	},
+
+	// Tests:
+	// equal { frequencies { 1 2 1 3 2 1 } } { { 1 3 } { 2 2 } { 3 1 } }
+	// equal { frequencies { 1 2 1 3 2 1 } |sort\by\key ?second } { { 3 1 } { 2 2 } { 1 3 } }
+	// equal { frequencies { "a" "b" "a" } } { { "a" 2 } { "b" 1 } }
+	// equal { frequencies "abca" } { { "a" 2 } { "b" 1 } { "c" 1 } }
+	// equal { frequencies list { 1 1 2 } |first |first } 1
+	// equal { frequencies list { 1 1 2 } |first |second } 2
+	// equal { frequencies { } } { }
+	// equal { frequencies { 1 2 1 } |first |first |type? } 'integer
+	// Args:
+	// * collection: Block, list or string to count values in
+	// Returns:
+	// * Block of pair blocks for Block/String input, List of pair lists for List input
+	"frequencies": { // **
+		Effect: env.EffNone,
+		Argsn:  1,
+		Doc:    "Returns pairs of each distinct value and its occurrence count, preserving key types instead of converting them to dictionary strings.",
+		Pure:   true,
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			type freqEntry struct {
+				key   env.Object
+				count int64
+			}
+			entries := make([]freqEntry, 0)
+			index := make(map[string]int)
+
+			add := func(obj env.Object) {
+				if obj == nil {
+					obj = env.Void{}
+				}
+				key := fmt.Sprintf("%d:%s", obj.Type(), obj.Inspect(*ps.Idx))
+				if i, ok := index[key]; ok {
+					entries[i].count++
+					return
+				}
+				index[key] = len(entries)
+				entries = append(entries, freqEntry{key: obj, count: 1})
+			}
+
+			switch coll := arg0.(type) {
+			case env.Block:
+				for _, obj := range coll.Series.S {
+					add(obj)
+				}
+				result := make([]env.Object, 0, len(entries))
+				for _, entry := range entries {
+					pair := *env.NewBlock(*env.NewTSeries([]env.Object{entry.key, *env.NewInteger(entry.count)}))
+					result = append(result, pair)
+				}
+				return *env.NewBlock(*env.NewTSeries(result))
+
+			case env.List:
+				for _, val := range coll.Data {
+					add(env.ToRyeValue(val))
+				}
+				result := make([]any, 0, len(entries))
+				for _, entry := range entries {
+					result = append(result, *env.NewList([]any{env.RyeToRaw(entry.key, ps.Idx), entry.count}))
+				}
+				return *env.NewList(result)
+
+			case env.String:
+				for _, ch := range coll.Value {
+					add(*env.NewString(string(ch)))
+				}
+				result := make([]env.Object, 0, len(entries))
+				for _, entry := range entries {
+					pair := *env.NewBlock(*env.NewTSeries([]env.Object{entry.key, *env.NewInteger(entry.count)}))
+					result = append(result, pair)
+				}
+				return *env.NewBlock(*env.NewTSeries(result))
+
+			default:
+				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType}, "frequencies", arg0)
 			}
 		},
 	},
@@ -3060,10 +3091,11 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { intersection\by { "foo" 33 } { 33 33 } fn { a b } { a .contains b } } { 33 }
 	// equal { intersection\by { "foo" "bar" 33 } { 42 } fn { a b } { map a { .type? } |contains b .type? } } { 33 }
 	// equal { intersection\by { { "foo" x } { "bar" y } } { { "bar" z } } fn { a b } { map a { .first } |contains first b } } { { "bar" y } }
+	// equal { intersection\by { 1 2 3 } { 2 3 4 } ?contains } { 2 3 }
 	// Args:
 	// * collection1: First string or block
 	// * collection2: Second string or block
-	// * comparator: Function that takes two arguments and returns a truthy value if they should be considered matching
+	// * comparator: Function or builtin that takes two arguments and returns a truthy value if they should be considered matching
 	// Returns:
 	// * a new collection containing values from the first collection that match with values from the second collection according to the comparator
 	"intersection\\by": {
@@ -3077,14 +3109,14 @@ var builtins_collection = map[string]*env.Builtin{
 				switch s2 := arg1.(type) {
 				case env.String:
 					switch s3 := arg2.(type) {
-					case env.Function:
+					case env.Function, env.Builtin:
 						inter := IntersectStringsCustom(s1, s2, ps, s3)
 						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 							return ps.Res
 						}
 						return *env.NewString(inter)
 					default:
-						return MakeArgError(ps, 2, []env.Type{env.FunctionType}, "intersection\\by")
+						return MakeArgError(ps, 2, []env.Type{env.FunctionType, env.BuiltinType}, "intersection\\by")
 					}
 				default:
 					return MakeArgError(ps, 2, []env.Type{env.StringType}, "intersection\\by")
@@ -3093,14 +3125,14 @@ var builtins_collection = map[string]*env.Builtin{
 				switch b2 := arg1.(type) {
 				case env.Block:
 					switch s3 := arg2.(type) {
-					case env.Function:
+					case env.Function, env.Builtin:
 						inter := IntersectBlocksCustom(s1, b2, ps, s3)
 						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 							return ps.Res
 						}
 						return *env.NewBlock(*env.NewTSeries(inter))
 					default:
-						return MakeArgError(ps, 3, []env.Type{env.FunctionType}, "intersection\\by")
+						return MakeArgError(ps, 3, []env.Type{env.FunctionType, env.BuiltinType}, "intersection\\by")
 					}
 				default:
 					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "intersection\\by")
@@ -3537,10 +3569,11 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { x: ref { 1 2 3 } update\with! x 0 { + 100 } , x } { 101 2 3 }
 	// ; equal { x: ref list { 5 10 15 } update\with! x 2 { / 3 } , x } list { 5 10 5 }
 	// equal { x: ref { "a" "b" "c" } update\with! x 1 { .concat "!" } , x } { "a" "b!" "c" }
+	// equal { x: ref { 10 20 30 } update\with! x 1 ?negate , x } { 10 -20 30 }
 	// Args:
 	// * collection: Reference to a block or list to modify
 	// * index: Index of the element to transform (0-based)
-	// * transform: Block of code that receives the current value and returns the new value
+	// * transform: Block, builtin, or function that receives the current value and returns the new value
 	// Returns:
 	// * the modified collection with the value at the index transformed by the code block
 	"update\\with!": { // **
@@ -3557,29 +3590,24 @@ var builtins_collection = map[string]*env.Builtin{
 						return MakeBuiltinError(ps, fmt.Sprintf("Index %d is out of bounds for block with %d elements.", num.Value, s1.Series.Len()), "update\\with!")
 					}
 
-					// Get the transform block
-					transformBlock, ok := arg2.(env.Block)
-					if !ok {
-						return MakeArgError(ps, 3, []env.Type{env.BlockType}, "update\\with!")
+					switch arg2.(type) {
+					case env.Block, env.Builtin, env.Function:
+					default:
+						return MakeArgError(ps, 3, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "update\\with!")
 					}
 
 					// Get the current value at the index
 					currentValue := s1.Series.S[num.Value]
 
-					// Evaluate the transform block with the current value injected
-					ser := ps.Ser
-					ps.Ser = transformBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the transform callable with the current value injected
+					newValue := callCallable1(ps, arg2, currentValue, nil)
 
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during transformation evaluation", "update\\with!")
 					}
 
 					// Update the value with the result
-					s1.Series.S[num.Value] = ps.Res
-					ps.Ser = ser
+					s1.Series.S[num.Value] = newValue
 
 					return s1
 				case *env.List:
@@ -3587,29 +3615,24 @@ var builtins_collection = map[string]*env.Builtin{
 						return MakeBuiltinError(ps, fmt.Sprintf("Index %d is out of bounds for list with %d elements.", num.Value, len(s1.Data)), "update\\with!")
 					}
 
-					// Get the transform block
-					transformBlock, ok := arg2.(env.Block)
-					if !ok {
-						return MakeArgError(ps, 3, []env.Type{env.BlockType}, "update\\with!")
+					switch arg2.(type) {
+					case env.Block, env.Builtin, env.Function:
+					default:
+						return MakeArgError(ps, 3, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "update\\with!")
 					}
 
 					// Get the current value at the index and convert to Rye value
 					currentValue := env.ToRyeValue(s1.Data[num.Value])
 
-					// Evaluate the transform block with the current value injected
-					ser := ps.Ser
-					ps.Ser = transformBlock.Series
-					ps.Ser.SetPos(0)
-					EvalBlockInj(ps, currentValue, true)
+					// Evaluate the transform callable with the current value injected
+					newValue := callCallable1(ps, arg2, currentValue, nil)
 
 					if ps.ErrorFlag || ps.FailureFlag {
-						ps.Ser = ser
 						return MakeBuiltinError(ps, "Error during transformation evaluation", "update\\with!")
 					}
 
 					// Update the value with the result
-					s1.Data[num.Value] = env.RyeToRaw(ps.Res, ps.Idx)
-					ps.Ser = ser
+					s1.Data[num.Value] = env.RyeToRaw(newValue, ps.Idx)
 
 					return s1
 				default:

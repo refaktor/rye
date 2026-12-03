@@ -2243,11 +2243,11 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		argsn 2
 		argtypes {
 			1 [ Block List ]
-			2 [ Block ]
+			2 [ Block Builtin Function ]
 		}
 		arg `collection: Block or list of values`
-		arg `code: Block of code to transform each value for comparison`
-		returns `the original value that produces the maximum result when transformed by the code block`
+		arg `code: Block, builtin, or function to transform each value for comparison`
+		returns `the original value that produces the maximum result when transformed by the callable`
 	}
 
 	{
@@ -2255,6 +2255,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { { "a" "abc" "ab" } |max\by { .length? } } "abc"
 		equal { { 5 -3 2 -8 } |max\by { .math/abs } } -8
 		equal { list { 1 3 2 } |max\by { * -10 } } 1
+		equal { { "a" "abc" "ab" } |max\by ?length? } "abc"
 	}
 
 	{
@@ -2289,11 +2290,11 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		argsn 2
 		argtypes {
 			1 [ Block List ]
-			2 [ Block ]
+			2 [ Block Builtin Function ]
 		}
 		arg `collection: Block or list of values`
-		arg `code: Block of code to transform each value for comparison`
-		returns `the original value that produces the minimum result when transformed by the code block`
+		arg `code: Block, builtin, or function to transform each value for comparison`
+		returns `the original value that produces the minimum result when transformed by the callable`
 	}
 
 	{
@@ -2301,6 +2302,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { { "a" "abc" "ab" } |min\by { .length? } } "a"
 		equal { { 5 -3 2 -8 } |min\by { .math/abs } } 2
 		equal { list { 3 1 2 } |min\by { * -10 } } 3
+		equal { { "a" "abc" "ab" } |min\by ?length? } "a"
 	}
 
 	{
@@ -2336,10 +2338,10 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		argsn 2
 		argtypes {
 			1 [ Block List ]
-			2 [ Block ]
+			2 [ Block Builtin Function ]
 		}
 		arg `collection: Block or list of values`
-		arg `code: Block of code to transform each value before averaging`
+		arg `code: Block, builtin, or function to transform each value before averaging`
 		returns `the average of all transformed results as a decimal`
 	}
 
@@ -2348,6 +2350,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { { "a" "abc" "ab" } |avg\by { .length? } } 2.0
 		equal { { 10 20 30 } |avg\by { / 10 } } 2.0
 		equal { list { 2 4 6 } |avg\by { + 1 } } 5.0
+		equal { { 1 2 3 } |avg\by ?negate } -2.0
 	}
 
 	{
@@ -2384,10 +2387,10 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		argsn 2
 		argtypes {
 			1 [ Block List ]
-			2 [ Block ]
+			2 [ Block Builtin Function ]
 		}
 		arg `collection: Block or list of values`
-		arg `code: Block of code to transform each value before summing`
+		arg `code: Block, builtin, or function to transform each value before summing`
 		returns `the sum of all transformed results (integer if all results are integers, decimal otherwise)`
 	}
 
@@ -2396,6 +2399,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { { "a" "abc" "ab" } |sum\by { .length? } } 6
 		equal { { 1.5 2.5 3.5 } |sum\by { * 2 } } 15.0
 		equal { list { 1 2 3 4 } |sum\by { + 10 } } 50
+		equal { { 1 2 3 } |sum\by ?negate } -6
 	}
 
 	{
@@ -2700,10 +2704,10 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		argsn 2
 		argtypes {
-			2 [ Function ]
+			2 [ Function Builtin ]
 		}
 		arg `collection: Block or list to sort`
-		arg `comparator: Function that takes two arguments and returns a truthy value if they are in the correct order`
+		arg `comparator: Function or builtin that takes two arguments and returns a truthy value if they are in the correct order`
 		returns `a new collection with items sorted according to the comparator function`
 	}
 
@@ -2712,6 +2716,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { sort\by { 6 12 1 } fn { a b } { a > b } } { 12 6 1 }
 		equal { sort\by { { x 6 } { x 12 } { x 1 } } fn { a b } { second a |< second b } } { { x 1 } { x 6 } { x 12 } }
 		equal { sort\by list { 5 3 1 4 } fn { a b } { a > b } } list { 5 4 3 1 }
+		equal { sort\by { 6 12 1 } ?_> } { 12 6 1 }
 	}
 
 	{
@@ -2722,10 +2727,10 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		argsn 2
 		argtypes {
-			2 [ Block ]
+			2 [ Block Builtin Function ]
 		}
 		arg `collection: Block or list to sort`
-		arg `key-fn: Block of code that transforms each value to a sortable key (evaluated once per element)`
+		arg `key-fn: Block, builtin, or function that transforms each value to a sortable key (evaluated once per element)`
 		returns `a new collection with items sorted according to the computed keys`
 	}
 
@@ -2735,6 +2740,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { sort\by\key { { x 6 } { x 12 } { x 1 } } { .second } } { { x 1 } { x 6 } { x 12 } }
 		equal { sort\by\key { "abc" "a" "ab" } { .length? } } { "a" "ab" "abc" }
 		equal { sort\by\key list { 5 3 1 4 } { * -1 } } list { 5 4 3 1 }
+		equal { sort\by\key { "abc" "a" "ab" } ?length? } { "a" "ab" "abc" }
+		equal { sort\by\key { 6 12 1 } fn { x } { negate x } } { 12 6 1 }
 	}
 
 	{
@@ -2756,6 +2763,32 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { unique { 1 1 2 2 } |sort } { 1 2 }
 		equal { unique "aabbc" |length? } 3
 		equal { unique "ab" |length? } 2
+	}
+
+	{
+	}
+
+	group "frequencies"
+	"Returns pairs of each distinct value and its occurrence count, preserving key types instead of converting them to dictionary strings."
+	{
+		argsn 1
+		pure
+		argtypes {
+			1 [ Block List String ]
+		}
+		arg `collection: Block, list or string to count values in`
+		returns `Block of pair blocks for Block/String input, List of pair lists for List input`
+	}
+
+	{
+		equal { frequencies { 1 2 1 3 2 1 } } { { 1 3 } { 2 2 } { 3 1 } }
+		equal { frequencies { 1 2 1 3 2 1 } |sort\by\key ?second } { { 3 1 } { 2 2 } { 1 3 } }
+		equal { frequencies { "a" "b" "a" } } { { "a" 2 } { "b" 1 } }
+		equal { frequencies "abca" } { { "a" 2 } { "b" 1 } { "c" 1 } }
+		equal { frequencies list { 1 1 2 } |first |first } 1
+		equal { frequencies list { 1 1 2 } |first |second } 2
+		equal { frequencies { } } { }
+		equal { frequencies { 1 2 1 } |first |first |type? } 'integer
 	}
 
 	{
@@ -3112,11 +3145,11 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		argtypes {
 			1 [ String Block List ]
 			2 [ Function String Block ]
-			3 [ Function ]
+			3 [ Function Builtin ]
 		}
 		arg `collection1: First string or block`
 		arg `collection2: Second string or block`
-		arg `comparator: Function that takes two arguments and returns a truthy value if they should be considered matching`
+		arg `comparator: Function or builtin that takes two arguments and returns a truthy value if they should be considered matching`
 		returns `a new collection containing values from the first collection that match with values from the second collection according to the comparator`
 	}
 
@@ -3126,6 +3159,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { intersection\by { "foo" 33 } { 33 33 } fn { a b } { a .contains b } } { 33 }
 		equal { intersection\by { "foo" "bar" 33 } { 42 } fn { a b } { map a { .type? } |contains b .type? } } { 33 }
 		equal { intersection\by { { "foo" x } { "bar" y } } { { "bar" z } } fn { a b } { map a { .first } |contains first b } } { { "bar" y } }
+		equal { intersection\by { 1 2 3 } { 2 3 4 } ?contains } { 2 3 }
 	}
 
 	{
@@ -3279,11 +3313,11 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		argtypes {
 			1 [ Block List ]
 			2 [ Integer ]
-			3 [ Block ]
+			3 [ Block Builtin Function ]
 		}
 		arg `collection: Reference to a block or list to modify`
 		arg `index: Index of the element to transform (0-based)`
-		arg `transform: Block of code that receives the current value and returns the new value`
+		arg `transform: Block, builtin, or function that receives the current value and returns the new value`
 		returns `the modified collection with the value at the index transformed by the code block`
 	}
 
@@ -3292,6 +3326,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { x: ref { 1 2 3 } update\with! x 0 { + 100 } , x } { 101 2 3 }
 		; equal { x: ref list { 5 10 15 } update\with! x 2 { / 3 } , x } list { 5 10 5 }
 		equal { x: ref { "a" "b" "c" } update\with! x 1 { .concat "!" } , x } { "a" "b!" "c" }
+		equal { x: ref { 10 20 30 } update\with! x 1 ?negate , x } { 10 -20 30 }
 	}
 
 	{
@@ -5548,11 +5583,11 @@ section "Iteration" "Functions for iterating over collections and executing code
 		pure
 		argtypes {
 			1 [ Block List String ]
-			4 [ Function ]
+			4 [ Function Builtin ]
 		}
 		arg `collection: Block, List, or String to fold.`
 		arg `initial: Initial accumulator value.`
-		arg `function: Function receiving (value accumulator) for each item.`
+		arg `function: Function or builtin receiving (value accumulator) for each item.`
 		returns `the final accumulator value.`
 	}
 
@@ -5561,6 +5596,7 @@ section "Iteration" "Functions for iterating over collections and executing code
 		equal { fold { } 1 fn { v acc } { + acc } } 1
 		equal { fold list { 1 2 3 } 1 fn { v acc } { v + acc } } 7
 		equal { fold { "a" "b" "c" } "" fn { v acc } { acc .concat v } } "abc"
+		equal { fold { 1 2 3 } 1 ?_+ } 7
 	}
 
 	{
@@ -5573,10 +5609,10 @@ section "Iteration" "Functions for iterating over collections and executing code
 		pure
 		argtypes {
 			1 [ Block List String ]
-			2 [ Block Builtin ]
+			2 [ Block Builtin Function ]
 		}
 		arg `series: String, Block, or List to partition`
-		arg `code: Block or Builtin that returns a value for grouping consecutive elements`
+		arg `code: Block, Builtin, or Function that returns a value for grouping consecutive elements`
 		returns `collection of partitions (each partition contains consecutive elements with the same result)`
 	}
 
@@ -5591,6 +5627,7 @@ section "Iteration" "Functions for iterating over collections and executing code
 		equal { partition "aaabbccc" { , } } list { "aaa" "bb" "ccc" }
 		equal { partition "" { , } } list { "" }
 		equal { partition "aaabbccc" ?is-string } list { "aaabbccc" }
+		equal { partition { 1 2 3 4 } fn { x } { x > 2 } } { { 1 2 } { 3 4 } }
 	}
 
 	{
@@ -5603,10 +5640,10 @@ section "Iteration" "Functions for iterating over collections and executing code
 		pure
 		argtypes {
 			1 [ Block List ]
-			2 [ Block Builtin ]
+			2 [ Block Builtin Function ]
 		}
 		arg `series: Block or List to group`
-		arg `code: Block or Builtin that returns a string key for grouping`
+		arg `code: Block, Builtin, or Function that returns a string key for grouping`
 		returns `Dict with string keys and List values containing grouped elements`
 	}
 
@@ -5618,6 +5655,8 @@ section "Iteration" "Functions for iterating over collections and executing code
 		;equal { { "Anne" "Mitch" "Anya" } .list .group { .first } } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
 		;equal { { "Anne" "Mitch" "Anya" } .list .group ?first } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
 		equal { { } .list .group { .first } } dict evals { }
+		equal { { { "A" 1 } { "B" 2 } { "A" 3 } } .group ?first |keys |length? } 2
+		equal { { { "A" 1 } { "B" 2 } { "A" 3 } } .group fn { x } { first x } |keys |length? } 2
 		equal { try { { 1 2 3 4 } .group { .is-even } } |type? } 'error ; TODO keys can only be string currently
 	}
 

@@ -1442,10 +1442,11 @@ var builtins_iteration = map[string]*env.Builtin{
 	//  equal { fold { } 1 fn { v acc } { + acc } } 1
 	//  equal { fold list { 1 2 3 } 1 fn { v acc } { v + acc } } 7
 	//  equal { fold { "a" "b" "c" } "" fn { v acc } { acc .concat v } } "abc"
+	//  equal { fold { 1 2 3 } 1 ?_+ } 7
 	// Args:
 	// * collection: Block, List, or String to fold.
 	// * initial: Initial accumulator value.
-	// * function: Function receiving (value accumulator) for each item.
+	// * function: Function or builtin receiving (value accumulator) for each item.
 	//
 	// Returns:
 	// * the final accumulator value.
@@ -1457,23 +1458,21 @@ var builtins_iteration = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch list := arg0.(type) {
 			case env.Collection:
-				switch block := arg2.(type) {
-				case env.Function:
+				switch arg2.(type) {
+				case env.Function, env.Builtin:
 					l := list.Length()
 					acc := arg1
 					var lc LoopCaller // reuses one call state for every iteration
 					for i := 0; i < l; i++ {
-						var item any
-						item = list.Get(i)
-						lc.Call(block, ps, ps.Ctx, env.ToRyeValue(item), acc) // , env.NewInteger(int64(i)))
+						item := list.Get(i)
+						acc = callCallable2(ps, arg2, env.ToRyeValue(item), acc, &lc)
 						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 							return ps.Res
 						}
-						acc = ps.Res
 					}
 					return acc
 				default:
-					return MakeArgError(ps, 4, []env.Type{env.FunctionType}, "fold")
+					return MakeArgError(ps, 3, []env.Type{env.FunctionType, env.BuiltinType}, "fold")
 				}
 			default:
 				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType}, "fold")
@@ -1585,150 +1584,83 @@ var builtins_iteration = map[string]*env.Builtin{
 	//  equal { partition "aaabbccc" { , } } list { "aaa" "bb" "ccc" }
 	//  equal { partition "" { , } } list { "" }
 	//  equal { partition "aaabbccc" ?is-string } list { "aaabbccc" }
+	//  equal { partition { 1 2 3 4 } fn { x } { x > 2 } } { { 1 2 } { 3 4 } }
 	// Args:
 	// * series: String, Block, or List to partition
-	// * code: Block or Builtin that returns a value for grouping consecutive elements
+	// * code: Block, Builtin, or Function that returns a value for grouping consecutive elements
 	// Returns:
 	// * collection of partitions (each partition contains consecutive elements with the same result)
 	"partition": { // **
 		Effect: env.EffIO,
 		Argsn:  2,
-		Doc:    "Partitions a series by evaluating a block of code, grouping consecutive elements that return the same result.",
+		Doc:    "Partitions a series by evaluating a block of code, builtin, or function, grouping consecutive elements that return the same result.",
 		Pure:   true,
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			var lc LoopCaller
 			switch list := arg0.(type) {
 			case env.String:
-				switch block := arg1.(type) {
-				case env.Block, env.Builtin:
-					newl := make([]any, 0)
-					var subl strings.Builder
-					var prevres env.Object
-					switch block := block.(type) {
-					case env.Block:
-						// Pre-resolve builtins in the code block for faster execution
-						resolveBuiltinsInBlock(ps, &block)
-						ser := ps.Ser
-						ps.Ser = block.Series
-						for _, curval := range list.Value {
-							EvalBlockInj(ps, *env.NewString(string(curval)), true)
-							MaybeDisplayFailureOrError(ps, ps.Idx, "partition")
-							if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-								ps.Ser = ser
-								return ps.Res
-							}
-							if prevres == nil || ps.Res.Equal(prevres) {
-								subl.WriteRune(curval)
-							} else {
-								newl = append(newl, subl.String())
-								subl.Reset()
-								subl.WriteRune(curval)
-							}
-							prevres = ps.Res
-							ps.Ser.Reset()
-						}
-						newl = append(newl, subl.String())
-						ps.Ser = ser
-					case env.Builtin:
-						for _, curval := range list.Value {
-							res := DirectlyCallBuiltin(ps, block, env.ToRyeValue(curval), nil)
-							MaybeDisplayFailureOrError(ps, ps.Idx, "partition-by")
-							if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-								return ps.Res
-							}
-							if prevres == nil || res.Equal(prevres) {
-								subl.WriteRune(curval)
-							} else {
-								newl = append(newl, subl.String())
-							}
-						}
-						newl = append(newl, subl.String())
-					default:
-						return MakeBuiltinError(ps, "Block type should be Builtin or Block.", "partition")
-					}
-					return *env.NewList(newl)
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
 				default:
-					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType}, "partition")
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "partition")
 				}
+
+				newl := make([]any, 0)
+				var subl strings.Builder
+				var prevres env.Object
+				for _, curval := range list.Value {
+					res := callCallable1(ps, arg1, *env.NewString(string(curval)), &lc)
+					MaybeDisplayFailureOrError(ps, ps.Idx, "partition")
+					if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
+						return ps.Res
+					}
+					if prevres == nil || res.Equal(prevres) {
+						subl.WriteRune(curval)
+					} else {
+						newl = append(newl, subl.String())
+						subl.Reset()
+						subl.WriteRune(curval)
+					}
+					prevres = res
+				}
+				newl = append(newl, subl.String())
+				return *env.NewList(newl)
+
 			case env.Collection:
-				switch block := arg1.(type) {
-				case env.Block, env.Builtin:
-					l := list.Length()
-					newl := make([]env.Object, 0)
-					subl := make([]env.Object, 0)
-					var prevres env.Object
-					switch block := block.(type) {
-					case env.Block:
-						// Pre-resolve builtins in the code block for faster execution
-						resolveBuiltinsInBlock(ps, &block)
-						ser := ps.Ser
-						ps.Ser = block.Series
-						for i := 0; i < l; i++ {
-							curval := list.Get(i)
-							EvalBlockInj(ps, curval, true)
-							MaybeDisplayFailureOrError(ps, ps.Idx, "partition")
-							if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-								ps.Ser = ser
-								return ps.Res
-							}
-							if prevres == nil || ps.Res.Equal(prevres) {
-								subl = append(subl, curval)
-							} else {
-								newl = append(newl, list.MakeNew(subl))
-								//newl = append(newl, *env.NewBlock(*env.NewTSeries(subl)))
-								subl = []env.Object{curval}
-							}
-							prevres = ps.Res
-							ps.Ser.Reset()
-						}
-						newl = append(newl, list.MakeNew(subl))
-						// newl = append(newl, *env.NewBlock(*env.NewTSeries(subl)))
-						ps.Ser = ser
-					case env.Builtin:
-						for i := 0; i < l; i++ {
-							curval := list.Get(i)
-							res := DirectlyCallBuiltin(ps, block, curval, nil)
-							MaybeDisplayFailureOrError(ps, ps.Idx, "partition-by")
-							if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-								return ps.Res
-							}
-							if prevres == nil || res.Equal(prevres) {
-								subl = append(subl, curval)
-							} else {
-								newl = append(newl, list.MakeNew(subl))
-								//newl = append(newl, *env.NewBlock(*env.NewTSeries(subl)))
-								subl = []env.Object{curval}
-							}
-							prevres = res
-						}
-						newl = append(newl, list.MakeNew(subl))
-						// newl = append(newl, *env.NewBlock(*env.NewTSeries(subl)))
-					default:
-						return MakeBuiltinError(ps, "Block type should be Builtin or Block.", "partition")
-					}
-					return list.MakeNew(newl)
+				switch arg1.(type) {
+				case env.Block, env.Builtin, env.Function:
 				default:
-					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType}, "partition")
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "partition")
 				}
+
+				l := list.Length()
+				newl := make([]env.Object, 0)
+				subl := make([]env.Object, 0)
+				var prevres env.Object
+				for i := 0; i < l; i++ {
+					curval := list.Get(i)
+					res := callCallable1(ps, arg1, curval, &lc)
+					MaybeDisplayFailureOrError(ps, ps.Idx, "partition")
+					if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
+						return ps.Res
+					}
+					if prevres == nil || res.Equal(prevres) {
+						subl = append(subl, curval)
+					} else {
+						newl = append(newl, list.MakeNew(subl))
+						subl = []env.Object{curval}
+					}
+					prevres = res
+				}
+				newl = append(newl, list.MakeNew(subl))
+				return list.MakeNew(newl)
+
 			default:
 				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType}, "partition")
 			}
 		},
 	},
 
-	// Tests:
-	//  ; Equality for dicts doesn't yet work consistently
-	//  ;equal { { "Anne" "Mitch" "Anya" } .group { .first } } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
-	//  ;equal { { "Anne" "Mitch" "Anya" } .group ?first } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
-	//  ;equal { { } .group { .first } } dict evals { }
-	//  ;equal { { "Anne" "Mitch" "Anya" } .list .group { .first } } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
-	//  ;equal { { "Anne" "Mitch" "Anya" } .list .group ?first } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
-	//  equal { { } .list .group { .first } } dict evals { }
-	//  equal { try { { 1 2 3 4 } .group { .is-even } } |type? } 'error ; TODO keys can only be string currently
-	// Args:
-	// * series: Block or List to group
-	// * code: Block or Builtin that returns a string key for grouping
-	// Returns:
-	// * Dict with string keys and List values containing grouped elements
 	"group": { // **
 		Effect: env.EffIO,
 		Argsn:  2,
@@ -1752,91 +1684,38 @@ var builtins_iteration = map[string]*env.Builtin{
 				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType}, "group")
 			}
 
-			switch block := arg1.(type) {
-			case env.Block, env.Builtin:
+			switch arg1.(type) {
+			case env.Block, env.Builtin, env.Function:
 				newd := make(map[string]any)
-				switch block := block.(type) {
-				case env.Block:
-					// Pre-resolve builtins in the code block for faster execution
-					resolveBuiltinsInBlock(ps, &block)
-					ser := ps.Ser
-					ps.Ser = block.Series
-					for i := 0; i < llen; i++ {
-						var curval env.Object
-						if modeObj == 1 {
-							curval = env.ToRyeValue(ll[i])
-						} else {
-							curval = lo[i]
-						}
-						EvalBlockInj(ps, curval, true)
-						MaybeDisplayFailureOrError(ps, ps.Idx, "group")
-						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-							ps.Ser = ser
-							return ps.Res
-						}
-						// TODO !!! -- currently only works if results are strings
-						newkeyStr, ok := ps.Res.(env.String)
-						if !ok {
-							return MakeBuiltinError(ps, "Grouping key should be string.", "group")
-						}
-						newkey := newkeyStr.Value
-						entry, ok := newd[newkey]
-						if !ok {
-							newd[newkey] = *env.NewList(make([]any, 0))
-							entry, ok = newd[newkey]
-							if !ok {
-								return MakeBuiltinError(ps, "Key not found in List.", "group")
-							}
-						}
-						switch ee := entry.(type) { // list in dict is a pointer
-						case *env.List:
-							ee.Data = append(ee.Data, env.RyeToRaw(curval, ps.Idx))
-						default:
-							return MakeBuiltinError(ps, "Entry type should be List.", "group")
-						}
-						ps.Ser.Reset()
+				var lc LoopCaller
+				for i := 0; i < llen; i++ {
+					var curval env.Object
+					if modeObj == 1 {
+						curval = env.ToRyeValue(ll[i])
+					} else {
+						curval = lo[i]
 					}
-					ps.Ser = ser
-				case env.Builtin:
-					for i := 0; i < llen; i++ {
-						var curval env.Object
-						if modeObj == 1 {
-							curval = env.ToRyeValue(ll[i])
-						} else {
-							curval = lo[i]
-						}
-						res := DirectlyCallBuiltin(ps, block, curval, nil)
-						MaybeDisplayFailureOrError(ps, ps.Idx, "group")
-						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-							return ps.Res
-						}
-						// TODO !!! -- currently only works if results are strings
-						newkeyStr, ok := res.(env.String)
-						if !ok {
-							return MakeBuiltinError(ps, "Grouping key should be string.", "group")
-						}
-						newkey := newkeyStr.Value
-						entry, ok := newd[newkey]
-						if !ok {
-							newd[newkey] = *env.NewList(make([]any, 0))
-							entry, ok = newd[newkey]
-							if !ok {
-								return MakeBuiltinError(ps, "Key not found in List.", "group")
-							}
-						}
-						switch ee := entry.(type) { // list in dict is a pointer
-						case *env.List:
-							ee.Data = append(ee.Data, env.RyeToRaw(curval, ps.Idx))
-						default:
-							return MakeBuiltinError(ps, "Entry type should be List.", "group")
-						}
+					res := callCallable1(ps, arg1, curval, &lc)
+					MaybeDisplayFailureOrError(ps, ps.Idx, "group")
+					if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
+						return ps.Res
 					}
-				default:
-					return MakeBuiltinError(ps, "Block must be type of Block or builtin.", "group")
+					// TODO !!! -- currently only works if results are strings
+					newkeyStr, ok := res.(env.String)
+					if !ok {
+						return MakeBuiltinError(ps, "Grouping key should be string.", "group")
+					}
+					newkey := newkeyStr.Value
+					groupList, ok := newd[newkey].(*env.List)
+					if !ok {
+						groupList = env.NewList(make([]any, 0))
+						newd[newkey] = groupList
+					}
+					groupList.Data = append(groupList.Data, env.RyeToRaw(curval, ps.Idx))
 				}
 				return *env.NewDict(newd)
 			default:
-				return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType}, "group")
+				return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "group")
 			}
 		},
 	},
