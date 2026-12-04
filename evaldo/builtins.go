@@ -408,6 +408,8 @@ func getFrom(ps *env.ProgramState, data any, key any, posMode bool) env.Object {
 				return v1
 			case env.Native:
 				return v1
+			case env.Void, *env.Void:
+				return env.Void{}
 			case nil:
 				ps.FailureFlag = true
 				return env.NewError(fmt.Sprintf("Key '%s' not found in dict", s2.Value))
@@ -445,6 +447,8 @@ func getFrom(ps *env.ProgramState, data any, key any, posMode bool) env.Object {
 				return v1
 			case env.Native:
 				return v1
+			case env.Void, *env.Void:
+				return env.Void{}
 			case nil:
 				ps.FailureFlag = true
 				return env.NewError(fmt.Sprintf("Key '%s' not found in dict", s2.Value))
@@ -735,11 +739,56 @@ func (s RyeStringSort) Less(i, j int) bool {
 	return s[i] < s[j]
 }
 
+// callCallable1 invokes a callable Rye value with one argument.
+// Blocks are evaluated with the argument injected; builtins and functions are
+// called directly. lc is optional and lets callers reuse a function call state.
+func callCallable1(ps *env.ProgramState, callable env.Object, value env.Object, lc *LoopCaller) env.Object {
+	switch fn := callable.(type) {
+	case env.Block:
+		ser := ps.Ser
+		ps.Ser = fn.Series
+		ps.Ser.SetPos(0)
+		EvalBlockInj(ps, value, true)
+		ps.Ser = ser
+		return ps.Res
+	case env.Builtin:
+		return DirectlyCallBuiltin(ps, fn, value, nil)
+	case env.Function:
+		if lc != nil {
+			lc.Call(fn, ps, ps.Ctx, value)
+		} else {
+			CallFunctionArgs1(fn, ps, value, ps.Ctx)
+		}
+		return ps.Res
+	default:
+		return MakeBuiltinError(ps, "Callable value should be a block, builtin, or function.", "call")
+	}
+}
+
+// callCallable2 invokes a callable Rye value with two arguments.
+// Blocks are not supported here because they have no natural two-argument
+// injection form; comparator/key callers support builtins and functions.
+func callCallable2(ps *env.ProgramState, callable env.Object, arg0 env.Object, arg1 env.Object, lc *LoopCaller) env.Object {
+	switch fn := callable.(type) {
+	case env.Builtin:
+		return DirectlyCallBuiltin(ps, fn, arg0, arg1)
+	case env.Function:
+		if lc != nil {
+			lc.Call(fn, ps, ps.Ctx, arg0, arg1)
+		} else {
+			CallFunctionArgs2(fn, ps, arg0, arg1, ps.Ctx)
+		}
+		return ps.Res
+	default:
+		return MakeBuiltinError(ps, "Callable value should be a builtin or function.", "call")
+	}
+}
+
 // Custom Sort object interface
 type RyeBlockCustomSort struct {
-	data []env.Object
-	fn   env.Function
-	ps   *env.ProgramState
+	data     []env.Object
+	callable env.Object
+	ps       *env.ProgramState
 }
 
 func (s RyeBlockCustomSort) Len() int {
@@ -763,8 +812,8 @@ func (s RyeBlockCustomSort) Less(i, j int) bool {
 		}
 	}()
 
-	// Call the user's comparison function with error handling
-	CallFunctionArgs2(s.fn, s.ps, s.data[i], s.data[j], nil)
+	// Call the user's comparison callable with error handling
+	result := callCallable2(s.ps, s.callable, s.data[i], s.data[j], nil)
 
 	// Check for errors in the program state
 	if s.ps.ErrorFlag || s.ps.FailureFlag {
@@ -776,15 +825,14 @@ func (s RyeBlockCustomSort) Less(i, j int) bool {
 	}
 
 	// TODO -- probably we should throw error if not boolean result #strictness
-	// fmt.Println(s.ps.Res.Inspect(*s.ps.Idx))
-	return util.IsTruthy(s.ps.Res)
+	return util.IsTruthy(result)
 }
 
 // Custom Sort object interface
 type RyeListCustomSort struct {
-	data []any
-	fn   env.Function
-	ps   *env.ProgramState
+	data     []any
+	callable env.Object
+	ps       *env.ProgramState
 }
 
 func (s RyeListCustomSort) Len() int {
@@ -833,8 +881,8 @@ func (s RyeListCustomSort) Less(i, j int) bool {
 		val2 = env.ToRyeValue(s.data[j])
 	}()
 
-	// Call the user's comparison function with error handling
-	CallFunctionArgs2(s.fn, s.ps, val1, val2, nil)
+	// Call the user's comparison callable with error handling
+	result := callCallable2(s.ps, s.callable, val1, val2, nil)
 
 	// Check for errors in the program state
 	if s.ps.ErrorFlag || s.ps.FailureFlag {
@@ -845,20 +893,19 @@ func (s RyeListCustomSort) Less(i, j int) bool {
 		return i < j
 	}
 
-	return util.IsTruthy(s.ps.Res)
+	return util.IsTruthy(result)
 }
 
-func IntersectStringsCustom(a env.String, b env.String, ps *env.ProgramState, fn env.Function) string {
+func IntersectStringsCustom(a env.String, b env.String, ps *env.ProgramState, callable env.Object) string {
 	set := make(map[rune]bool)
 	var bu strings.Builder
 	for _, ch := range a.Value {
-		CallFunctionArgs2(fn, ps, b, *env.NewString(string(ch)), nil)
+		result := callCallable2(ps, callable, b, *env.NewString(string(ch)), nil)
 		MaybeDisplayFailureOrError(ps, ps.Idx, "intersection\\by")
 		if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 			return ""
 		}
-		res := util.IsTruthy(ps.Res)
-		if res && !set[ch] {
+		if util.IsTruthy(result) && !set[ch] {
 			bu.WriteRune(ch)
 			set[ch] = true
 		}
@@ -866,18 +913,17 @@ func IntersectStringsCustom(a env.String, b env.String, ps *env.ProgramState, fn
 	return bu.String()
 }
 
-func IntersectBlocksCustom(a env.Block, b env.Block, ps *env.ProgramState, fn env.Function) []env.Object {
+func IntersectBlocksCustom(a env.Block, b env.Block, ps *env.ProgramState, callable env.Object) []env.Object {
 	set := make(map[string]bool)
 	res := make([]env.Object, 0)
 	for _, v := range a.Series.S {
-		CallFunctionArgs2(fn, ps, b, v, nil)
+		result := callCallable2(ps, callable, b, v, nil)
 		MaybeDisplayFailureOrError(ps, ps.Idx, "intersection\\by")
 		if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 			return res
 		}
-		r := util.IsTruthy(ps.Res)
 		strv := v.Inspect(*ps.Idx)
-		if r && !set[strv] {
+		if util.IsTruthy(result) && !set[strv] {
 			res = append(res, v)
 			set[strv] = true
 		}

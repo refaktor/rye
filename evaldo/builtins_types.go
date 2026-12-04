@@ -549,7 +549,7 @@ var builtins_types = map[string]*env.Builtin{
 	},
 
 	// Tests:
-	// equal   { person: kind 'person { name: "" age: 0 } assure-kind dict { "name" "John" "age" 30 } person |type? } 'context
+	// equal   { person: kind 'person { name: required string age: optional 0 integer } assure-kind dict { "name" "John" "age" 30 } person |type? } 'context
 	// Args:
 	// * value: Dict to convert to a specific kind
 	// * kind: Kind to convert the value to
@@ -565,13 +565,17 @@ var builtins_types = map[string]*env.Builtin{
 				switch dict := arg0.(type) {
 				case env.Dict:
 					obj := BatteryValidateHook(ps, dict, spec.Spec)
+					fmt.Println(obj)
 					switch obj1 := obj.(type) {
 					case env.Dict:
 						ctx := util.Dict2Context(ps, obj1)
 						ctx.Kind = spec.Kind
 						return ctx
 					default:
-						return MakeBuiltinError(ps, "Object type is not Dict.", "assure-kind")
+						// return MakeBuiltinError(ps, "Object type is not Dict.", "assure-kind")
+						ps.ErrorFlag = true
+						return obj1
+						//ps.ReturnFlag = true;
 					}
 				default:
 					return MakeArgError(ps, 1, []env.Type{env.DictType}, "assure-kind")

@@ -53,12 +53,9 @@ func RyeToJSONWithIdxs(res any, idxs *env.Idxs) string {
 	case int64:
 		return strconv.Itoa(int(v))
 	case float64:
-		return strconv.Itoa(int(v))
+		return strconv.FormatFloat(v, 'f', -1, 64)
 	case string:
-		if v[0] == '[' && v[len(v)-1:] == "]" {
-			return v
-		}
-		return "\"" + EscapeJson(v) + "\""
+		return EscapeJson(v)
 	case bool:
 		if v {
 			return "true"
@@ -69,22 +66,41 @@ func RyeToJSONWithIdxs(res any, idxs *env.Idxs) string {
 			return "true"
 		}
 		return "false"
+	case *env.Boolean:
+		if v.Value {
+			return "true"
+		}
+		return "false"
 	case env.String:
-		return "\"" + EscapeJson(v.Value) + "\""
+		return EscapeJson(v.Value)
+	case *env.String:
+		return EscapeJson(v.Value)
 	case env.Integer:
+		return strconv.Itoa(int(v.Value))
+	case *env.Integer:
 		return strconv.Itoa(int(v.Value))
 	case env.Decimal:
 		return strconv.FormatFloat(v.Value, 'f', -1, 64)
+	case *env.Decimal:
+		return strconv.FormatFloat(v.Value, 'f', -1, 64)
+	case env.Void, *env.Void:
+		return "null"
 	case env.Block:
 		return BlockToJSONWithIdxs(v, idxs)
+	case *env.Block:
+		return BlockToJSONWithIdxs(*v, idxs)
 	case env.List:
 		return ListToJSONWithIdxs(v, idxs)
+	case *env.List:
+		return ListToJSONWithIdxs(*v, idxs)
 	case []any:
 		return ListToJSONWithIdxs(*env.NewList(v), idxs)
 	case env.Vector:
 		return VectorToJSONWithIdxs(v, idxs)
 	case env.Dict:
 		return DictToJSONWithIdxs(v, idxs)
+	case *env.Dict:
+		return DictToJSONWithIdxs(*v, idxs)
 	case map[string]any:
 		return DictToJSONWithIdxs(*env.NewDict(v), idxs)
 	case *env.Table:
@@ -94,24 +110,9 @@ func RyeToJSONWithIdxs(res any, idxs *env.Idxs) string {
 	case env.TableRow:
 		return TableRowToJSONWithIdxs(v, idxs)
 	case *env.Error:
-		status := ""
-		if v.Status != 0 {
-			status = "\"status\": " + RyeToJSONWithIdxs(v.Status, idxs)
-		}
-		var b strings.Builder
-		b.WriteString("{ " + status + ", \"message\": " + RyeToJSONWithIdxs(v.Message, idxs))
-		if v.Parent != nil {
-			b.WriteString(", \"parent\": " + RyeToJSONWithIdxs(v.Parent, idxs))
-		}
-		b.WriteString(", \"data\": { ")
-		for k, v := range v.Values {
-			switch ob := v.(type) {
-			case env.Object:
-				b.WriteString(" " + RyeToJSONWithIdxs(k, idxs) + ": " + RyeToJSONWithIdxs(ob, idxs) + ", ")
-			}
-		}
-		b.WriteString("} }")
-		return b.String()
+		return errorToJSON(v, idxs, false)
+	case env.Error:
+		return errorToJSON(&v, idxs, false)
 	case *env.RyeCtx:
 		if idxs != nil {
 			return ContextToJSON(v, idxs)
@@ -129,35 +130,58 @@ func RyeToJSONLines(res any) string {
 	case env.Table:
 		return TableToJSONLines(v)
 	case *env.Error:
-		status := ""
-		if v.Status != 0 {
-			status = "\"status\": " + RyeToJSON(v.Status)
-		}
-		var b strings.Builder
-		b.WriteString("{ " + status + ", \"message\": " + RyeToJSON(v.Message))
-		if v.Parent != nil {
-			b.WriteString(", \"parent\": " + RyeToJSON(v.Parent))
-		}
-		b.WriteString(", \"data\": { ")
-		for k, v := range v.Values {
-			switch ob := v.(type) {
-			case env.Object:
-				b.WriteString(" " + RyeToJSON(k) + ": " + RyeToJSON(ob) + ", ")
-			}
-		}
-		b.WriteString("} }")
-		return b.String()
+		return errorToJSON(v, nil, true)
+	case env.Error:
+		return errorToJSON(&v, nil, true)
 	case *env.RyeCtx:
-		return "{ 'state': 'todo' }"
+		return `{"error":"context requires idxs for JSON conversion"}`
 	default:
 		return "\"not handeled\""
 		// TODO-FIXME
 	}
 }
 
+func errorToJSON(v *env.Error, idxs *env.Idxs, lines bool) string {
+	data := make(map[string]json.RawMessage, len(v.Values))
+	for key, value := range v.Values {
+		var encoded string
+		if lines {
+			encoded = RyeToJSON(value)
+		} else {
+			encoded = RyeToJSONWithIdxs(value, idxs)
+		}
+		data[key] = json.RawMessage(encoded)
+	}
+
+	object := map[string]any{
+		"message": v.Message,
+		"data":    data,
+	}
+	if v.Status != 0 {
+		object["status"] = v.Status
+	}
+	if v.Parent != nil {
+		if lines {
+			object["parent"] = json.RawMessage(RyeToJSON(v.Parent))
+		} else {
+			object["parent"] = json.RawMessage(RyeToJSONWithIdxs(v.Parent, idxs))
+		}
+	}
+
+	encoded, err := json.Marshal(object)
+	if err != nil {
+		return `{}`
+	}
+	return string(encoded)
+}
+
 func EscapeJson(val string) string {
-	res := strings.ReplaceAll(val, "\"", "\\\"")
-	return res
+	b, err := json.Marshal(val)
+	if err != nil {
+		return `""`
+	}
+	// Marshal returns the complete JSON string, including its surrounding quotes.
+	return string(b)
 }
 
 func VectorToJSON(vector env.Vector) string {
@@ -248,9 +272,8 @@ func ContextToJSON(ctx *env.RyeCtx, idxs *env.Idxs) string {
 			bu.WriteString(", ")
 		}
 		// Convert word index to string key
-		bu.WriteString("\"")
 		bu.WriteString(EscapeJson(idxs.GetWord(key)))
-		bu.WriteString("\": ")
+		bu.WriteString(": ")
 		bu.WriteString(RyeToJSONWithIdxs(val, idxs))
 		i = i + 1
 	}
@@ -271,9 +294,8 @@ func TableRowToJSONWithIdxs(row env.TableRow, idxs *env.Idxs) string {
 		if i > 0 {
 			bu.WriteString(", ")
 		}
-		bu.WriteString("\"")
-		bu.WriteString(row.Uplink.GetColumnNames()[i])
-		bu.WriteString("\": ")
+		bu.WriteString(EscapeJson(row.Uplink.GetColumnNames()[i]))
+		bu.WriteString(": ")
 		bu.WriteString(RyeToJSONWithIdxs(val, idxs))
 	}
 	bu.WriteString("}")
@@ -308,6 +330,29 @@ func TableToJSONLines(s env.Table) string {
 	return bu.String()
 }
 
+// normalizeJSONValue converts JSON nulls into Rye Void values recursively. so
+// dictionary keys whose that are null are preserved. Other values keep their
+// raw representation so existing
+// list/dict handling continues to works
+func normalizeJSONValue(value any) any {
+	switch v := value.(type) {
+	case nil:
+		return env.Void{}
+	case map[string]any:
+		for key, item := range v {
+			v[key] = normalizeJSONValue(item)
+		}
+		return v
+	case []any:
+		for i, item := range v {
+			v[i] = normalizeJSONValue(item)
+		}
+		return v
+	default:
+		return value
+	}
+}
+
 // { <person> [ .print ] }
 // { <person> { _ [ .print ] <name> <surname> <age> { _ [ .print2 ";" ] } }
 
@@ -337,7 +382,7 @@ var Builtins_json = map[string]*env.Builtin{
 					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("Failed to parse JSON: %s", err), "parse-json")
 					//panic(err)
 				}
-				return env.ToRyeValue(m)
+				return env.ToRyeValue(normalizeJSONValue(m))
 			default:
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.StringType}, "parse-json")
 			}
@@ -365,7 +410,7 @@ var Builtins_json = map[string]*env.Builtin{
 					if err != nil {
 						return evaldo.MakeBuiltinError(ps, fmt.Sprintf("Failed to parse JSON: %s", err), "parse-json\\lines")
 					}
-					vals = append(vals, env.ToRyeValue(m))
+					vals = append(vals, env.ToRyeValue(normalizeJSONValue(m)))
 				}
 				return *env.NewList(vals)
 			default:

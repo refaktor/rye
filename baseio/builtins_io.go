@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hpcloud/tail"
 	"github.com/refaktor/rye/env"
@@ -28,15 +29,52 @@ import (
 // buffered from stdin (for example when input is piped).
 var consoleInputReader *bufio.Reader
 
-func readConsoleLine() string {
+func getConsoleInputReader() *bufio.Reader {
 	if consoleInputReader == nil {
 		consoleInputReader = bufio.NewReader(os.Stdin)
 	}
-	line, err := consoleInputReader.ReadString('\n')
-	if err != nil && len(line) == 0 {
-		return ""
+	return consoleInputReader
+}
+
+// readConsoleLine returns the line, whether a line was read and any error.
+// EOF with no data is retirned as ok = false so caller can distinguish it from
+// an empty line, which is valid string val
+func readConsoleLine() (string, bool, error) {
+	return readLineFrom(getConsoleInputReader())
+}
+
+func readLineFrom(reader *bufio.Reader) (string, bool, error) {
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		if err == io.EOF {
+			if len(line) == 0 {
+				return "", false, nil
+			}
+			return strings.TrimRight(line, "\r\n"), true, nil
+		}
+		return "", false, err
 	}
-	return strings.TrimRight(line, "\r\n")
+	return strings.TrimRight(line, "\r\n"), true, nil
+}
+
+// bufferedReaderFor returns a buffered reader for a native reader. Standard
+// input uses the shared reader so repeated calls do not lose buffered bytes.
+func bufferedReaderFor(value any) (*bufio.Reader, bool) {
+	switch r := value.(type) {
+	case *bufio.Reader:
+		return r, true
+	case *fileReader:
+		return r.Reader, true
+	case *os.File:
+		if r == os.Stdin {
+			return getConsoleInputReader(), true
+		}
+		return bufio.NewReader(r), true
+	case io.Reader:
+		return bufio.NewReader(r), true
+	default:
+		return nil, false
+	}
 }
 
 // fileReader keeps a reference to the underlying file so that reader//Close
@@ -99,6 +137,15 @@ func isStandardStream(f *os.File) bool {
 	return f == os.Stdin || f == os.Stdout || f == os.Stderr
 }
 
+// httpCallTimeout bounds blocking request//Call operations so a stalled
+// server cannot hang a script or service forever
+// This is temp approach, as not it's per runtime defined, but we should probably be
+// able to define it by script ... but so far Rye has no internal config state
+// and we wouldn't start with this too. So an approach needs to be find. Probalbly
+// there will be sole runtime default and a "builder" option where possible
+// or maybe like a wrapper where not ...
+const httpCallTimeout = 30 * time.Second
+
 func asHTTPRequest(value any) (*http.Request, bool) {
 	req, ok := value.(*http.Request)
 	return req, ok
@@ -153,7 +200,14 @@ var Builtins_io = map[string]*env.Builtin{
 			switch str := arg0.(type) {
 			case env.String:
 				fmt.Print(str.Value)
-				return *env.NewString(readConsoleLine())
+				line, ok, err := readConsoleLine()
+				if err != nil {
+					return evaldo.MakeBuiltinError(ps, err.Error(), "input")
+				}
+				if !ok {
+					return *env.NewVoid()
+				}
+				return *env.NewString(line)
 			default:
 				ps.FailureFlag = true
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.StringType}, "input")
@@ -634,6 +688,108 @@ var Builtins_io = map[string]*env.Builtin{
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "__read\\string")
 			}
 
+		},
+	},
+
+	// Args:
+	// * reader: native reader object
+	// Returns:
+	// * next line as a string, or void at end of input
+	"reader//Read\\line": {
+		Effect: env.EffInput,
+		Argsn:  1,
+		Doc:    "Reads the next line from a reader. Returns void at end of input; an empty line returns an empty string.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch r := arg0.(type) {
+			case env.Native:
+				br, ok := bufferedReaderFor(r.Value)
+				if !ok {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "Not a reader", "reader//Read\\line")
+				}
+				line, hasLine, err := readLineFrom(br)
+				if err != nil {
+					return evaldo.MakeBuiltinError(ps, err.Error(), "reader//Read\\line")
+				}
+				if !hasLine {
+					return *env.NewVoid()
+				}
+				return *env.NewString(line)
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "reader//Read\\line")
+			}
+		},
+	},
+
+	// Args:
+	// * reader: native reader object
+	// Returns:
+	// * next line as a string, or void at end of input
+	"reader//Read-line": {
+		Effect: env.EffInput,
+		Argsn:  1,
+		Doc:    "Reads the next line from a reader. Returns void at end of input; an empty line returns an empty string.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch r := arg0.(type) {
+			case env.Native:
+				br, ok := bufferedReaderFor(r.Value)
+				if !ok {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "Not a reader", "reader//Read-line")
+				}
+				line, hasLine, err := readLineFrom(br)
+				if err != nil {
+					return evaldo.MakeBuiltinError(ps, err.Error(), "reader//Read-line")
+				}
+				if !hasLine {
+					return *env.NewVoid()
+				}
+				return *env.NewString(line)
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "reader//Read-line")
+			}
+		},
+	},
+
+	// Args:
+	// * none
+	// Returns:
+	// * next line from standard input as a string, or void at end of input
+	"stdin//Read-line": {
+		Effect: env.EffInput,
+		Argsn:  0,
+		Doc:    "Reads the next line from standard input. Returns void at end of input.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			line, ok, err := readConsoleLine()
+			if err != nil {
+				return evaldo.MakeBuiltinError(ps, err.Error(), "stdin//Read-line")
+			}
+			if !ok {
+				return *env.NewVoid()
+			}
+			return *env.NewString(line)
+		},
+	},
+
+	// Args:
+	// * none
+	// Returns:
+	// * next line from standard input as a string, or void at end of input
+	"read-line": {
+		Effect: env.EffInput,
+		Argsn:  0,
+		Doc:    "Reads the next line from standard input. Returns void at end of input.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			line, ok, err := readConsoleLine()
+			if err != nil {
+				return evaldo.MakeBuiltinError(ps, err.Error(), "read-line")
+			}
+			if !ok {
+				return *env.NewVoid()
+			}
+			return *env.NewString(line)
 		},
 	},
 
@@ -1984,7 +2140,7 @@ var Builtins_io = map[string]*env.Builtin{
 					ps.FailureFlag = true
 					return evaldo.MakeBuiltinError(ps, "Expected an https-request object", "https-request//Call")
 				}
-				client := &http.Client{}
+				client := &http.Client{Timeout: httpCallTimeout}
 				resp, err := client.Do(request)
 				// defer resp.Body.Close() // TODO -- comment this and figure out goling bodyclose
 				if err != nil {
@@ -2088,7 +2244,7 @@ var Builtins_io = map[string]*env.Builtin{
 					ps.FailureFlag = true
 					return evaldo.MakeBuiltinError(ps, "Expected an http-request object", "http-request//Call")
 				}
-				client := &http.Client{}
+				client := &http.Client{Timeout: httpCallTimeout}
 				resp, err := client.Do(request)
 				if err != nil {
 					return evaldo.MakeBuiltinError(ps, err.Error(), "http-request//Call")
