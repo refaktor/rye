@@ -53,9 +53,9 @@ func RyeToJSONWithIdxs(res any, idxs *env.Idxs) string {
 	case int64:
 		return strconv.Itoa(int(v))
 	case float64:
-		return strconv.Itoa(int(v))
+		return strconv.FormatFloat(v, 'f', -1, 64)
 	case string:
-		if v[0] == '[' && v[len(v)-1:] == "]" {
+		if len(v) >= 2 && v[0] == '[' && v[len(v)-1:] == "]" {
 			return v
 		}
 		return "\"" + EscapeJson(v) + "\""
@@ -75,6 +75,8 @@ func RyeToJSONWithIdxs(res any, idxs *env.Idxs) string {
 		return strconv.Itoa(int(v.Value))
 	case env.Decimal:
 		return strconv.FormatFloat(v.Value, 'f', -1, 64)
+	case env.Void, *env.Void:
+		return "null"
 	case env.Block:
 		return BlockToJSONWithIdxs(v, idxs)
 	case env.List:
@@ -156,8 +158,12 @@ func RyeToJSONLines(res any) string {
 }
 
 func EscapeJson(val string) string {
-	res := strings.ReplaceAll(val, "\"", "\\\"")
-	return res
+	b, err := json.Marshal(val)
+	if err != nil || len(b) < 2 {
+		return ""
+	}
+	// Marshal returns a quoted JSON string; callers add the surrounding quotes.
+	return string(b[1 : len(b)-1])
 }
 
 func VectorToJSON(vector env.Vector) string {
@@ -308,6 +314,29 @@ func TableToJSONLines(s env.Table) string {
 	return bu.String()
 }
 
+// normalizeJSONValue converts JSON nulls into Rye Void values recursively. so
+// dictionary keys whose that are null are preserved. Other values keep their
+// raw representation so existing
+// list/dict handling continues to works
+func normalizeJSONValue(value any) any {
+	switch v := value.(type) {
+	case nil:
+		return env.Void{}
+	case map[string]any:
+		for key, item := range v {
+			v[key] = normalizeJSONValue(item)
+		}
+		return v
+	case []any:
+		for i, item := range v {
+			v[i] = normalizeJSONValue(item)
+		}
+		return v
+	default:
+		return value
+	}
+}
+
 // { <person> [ .print ] }
 // { <person> { _ [ .print ] <name> <surname> <age> { _ [ .print2 ";" ] } }
 
@@ -337,7 +366,7 @@ var Builtins_json = map[string]*env.Builtin{
 					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("Failed to parse JSON: %s", err), "parse-json")
 					//panic(err)
 				}
-				return env.ToRyeValue(m)
+				return env.ToRyeValue(normalizeJSONValue(m))
 			default:
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.StringType}, "parse-json")
 			}
@@ -365,7 +394,7 @@ var Builtins_json = map[string]*env.Builtin{
 					if err != nil {
 						return evaldo.MakeBuiltinError(ps, fmt.Sprintf("Failed to parse JSON: %s", err), "parse-json\\lines")
 					}
-					vals = append(vals, env.ToRyeValue(m))
+					vals = append(vals, env.ToRyeValue(normalizeJSONValue(m)))
 				}
 				return *env.NewList(vals)
 			default:

@@ -13,6 +13,7 @@ import (
 
 	"github.com/refaktor/rye/env"
 	"github.com/refaktor/rye/evaldo"
+	"golang.org/x/term"
 )
 
 // OfferDebuggingOptions presents debugging options to the user when an error occurs
@@ -25,6 +26,11 @@ func OfferDebuggingOptions(es *env.ProgramState, genv *env.Idxs, tag string) {
 	}
 	// If NoInspectMode is enabled, exit immediately without showing options
 	if evaldo.NoInspectMode {
+		os.Exit(1)
+	}
+	// Don't consume piped stdin or block a non-interactive process waiting for
+	// menu input. This keeps scripts usable as stdio servers for example
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		os.Exit(1)
 	}
 	// Cache file information outside the loop

@@ -703,8 +703,13 @@ func (e *RyeCtx) ModWithInfo(word int, val Object) (ModResult, Type) {
 			// Cannot modify constants
 			return ModErrConstant, 0
 		}
-		if !assignmentTypesCompatible(existingVal, val) {
-			return ModErrTypeMismatch, effectiveType(existingVal)
+		// Typed empty values keep their declared type until a value is assigned.
+		// Ordinary variables are dynamically typed and may change type currently , but
+		// the idea is that types will need to be retained #TODO
+		if existingType, typedEmpty := emptyTypeOf(existingVal); typedEmpty {
+			if effectiveType(val) != existingType {
+				return ModErrTypeMismatch, existingType
+			}
 		}
 	} else {
 		// Word doesn't exist, create it as a variable

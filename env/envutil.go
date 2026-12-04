@@ -64,7 +64,7 @@ func ToRyeValue(val any) Object {
 	case Object:
 		return v
 	case nil:
-		return nil
+		return Void{}
 	case time.Time:
 		return *NewString(v.Format(time.RFC3339))
 	default:
@@ -124,7 +124,7 @@ func ToRyeValueAggressive(ps *ProgramState, val any) Object { // TODO -- find be
 	case Object:
 		return v
 	case nil:
-		return nil
+		return Void{}
 	case time.Time:
 		return *NewString(v.Format(time.RFC3339))
 	default:

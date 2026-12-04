@@ -1274,4 +1274,83 @@ var Builtins_http = map[string]*env.Builtin{
 			}
 		},
 	},
+
+	// Args:
+	// * response: native http-response object
+	// * name: string containing the header name
+	// Returns:
+	// * string containing the header value (empty when absent)
+	"http-response//Header?": {
+		Effect: env.EffNone,
+		Argsn:  2,
+		Doc:    "Get header value from an HTTP response.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch resp := arg0.(type) {
+			case env.Native:
+				response, ok := resp.Value.(*http.Response)
+				if !ok {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "Expected an http-response object", "http-response//Header?")
+				}
+				switch headerName := arg1.(type) {
+				case env.String:
+					return *env.NewString(response.Header.Get(headerName.Value))
+				default:
+					ps.FailureFlag = true
+					return evaldo.MakeArgError(ps, 2, []env.Type{env.StringType}, "http-response//Header?")
+				}
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "http-response//Header?")
+			}
+		},
+	},
+
+	// Args:
+	// * response: native http-response object
+	// Returns:
+	// * integer containing the HTTP status code (200, 404, 500, etc.)
+	"http-response//Status?": {
+		Effect: env.EffNone,
+		Argsn:  1,
+		Doc:    "Gets the HTTP status code from an HTTP response object.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch resp := arg0.(type) {
+			case env.Native:
+				response, ok := resp.Value.(*http.Response)
+				if !ok {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "Expected an http-response object", "http-response//Status?")
+				}
+				return *env.NewInteger(int64(response.StatusCode))
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "http-response//Status?")
+			}
+		},
+	},
+
+	// Args:
+	// * response: native http-response object
+	// Returns:
+	// * string containing the HTTP status text (OK, Not Found, Internal Server Error, etc.)
+	"http-response//Status-text?": {
+		Effect: env.EffNone,
+		Argsn:  1,
+		Doc:    "Gets the HTTP status text from an HTTP response object.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch resp := arg0.(type) {
+			case env.Native:
+				response, ok := resp.Value.(*http.Response)
+				if !ok {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "Expected an http-response object", "http-response//Status-text?")
+				}
+				return *env.NewString(response.Status)
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "http-response//Status-text?")
+			}
+		},
+	},
 }

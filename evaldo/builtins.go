@@ -408,6 +408,8 @@ func getFrom(ps *env.ProgramState, data any, key any, posMode bool) env.Object {
 				return v1
 			case env.Native:
 				return v1
+			case env.Void, *env.Void:
+				return env.Void{}
 			case nil:
 				ps.FailureFlag = true
 				return env.NewError(fmt.Sprintf("Key '%s' not found in dict", s2.Value))
@@ -445,6 +447,8 @@ func getFrom(ps *env.ProgramState, data any, key any, posMode bool) env.Object {
 				return v1
 			case env.Native:
 				return v1
+			case env.Void, *env.Void:
+				return env.Void{}
 			case nil:
 				ps.FailureFlag = true
 				return env.NewError(fmt.Sprintf("Key '%s' not found in dict", s2.Value))
