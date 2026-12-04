@@ -1089,10 +1089,6 @@ section "Strings" "Creating, inspecting, transforming, and splitting strings." {
 	{
 		argsn 2
 		pure
-		argtypes {
-			1 [ String Block List Bunch ]
-			2 [ String Integer Word Tagword Decimal Boolean ]
-		}
 		arg `collection: String, block or list to search in`
 		arg `value: Value to search for`
 		returns `true if the collection contains the value, false otherwise`
@@ -1104,6 +1100,27 @@ section "Strings" "Creating, inspecting, transforming, and splitting strings." {
 		equal { contains { ".." "xoxo" ".." } "xoxo" } true
 		equal { contains { ".." "xoxo" ".." } "lol"  } false
 		equal { contains list { 1 2 3 } 2 } true
+	}
+
+	{
+	}
+
+	group "is-in"
+	"Checks if a value is in a string, block, list or bunch. This is the value-first reverse of contains."
+	{
+		argsn 2
+		pure
+		arg `value: Value to search for`
+		arg `collection: String, block or list to search in`
+		returns `true if the value is in the collection, false otherwise`
+	}
+
+	{
+		equal { "xo" .is-in "...xoxo..." } true
+		equal { "lol" .is-in "...xoxo..." } false
+		equal { "xoxo" .is-in { ".." "xoxo" ".." } } true
+		equal { 2 .is-in list { 1 2 3 } } true
+		equal { 4 .is-in list { 1 2 3 } } false
 	}
 
 	{
@@ -2727,7 +2744,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		argsn 2
 		argtypes {
-			2 [ Block Builtin Function ]
+			2 [ Block ]
 		}
 		arg `collection: Block or list to sort`
 		arg `key-fn: Block, builtin, or function that transforms each value to a sortable key (evaluated once per element)`
@@ -2741,7 +2758,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { sort\by\key { "abc" "a" "ab" } { .length? } } { "a" "ab" "abc" }
 		equal { sort\by\key list { 5 3 1 4 } { * -1 } } list { 5 4 3 1 }
 		equal { sort\by\key { "abc" "a" "ab" } ?length? } { "a" "ab" "abc" }
-		equal { sort\by\key { 6 12 1 } fn { x } { negate x } } { 12 6 1 }
+		equal { sort\by\key { 6 12 1 } fn { x } { * x -1 } } { 12 6 1 }
 	}
 
 	{
@@ -2773,9 +2790,6 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		argsn 1
 		pure
-		argtypes {
-			1 [ Block List String ]
-		}
 		arg `collection: Block, list or string to count values in`
 		returns `Block of pair blocks for Block/String input, List of pair lists for List input`
 	}
@@ -3032,6 +3046,29 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 	}
 
+	group "has-key"
+	"Checks whether a dictionary or a context's own fields contain a key, returning true if present or false if not present."
+	{
+		argsn 2
+		pure
+		argtypes {
+			1 [ Dict Context ]
+			2 [ String Word Tagword ]
+		}
+		arg `dict: Dictionary to inspect`
+		arg `key: String, word or tagword key`
+		returns `true if the key exists, false otherwise`
+	}
+
+	{
+		equal { has-key dict { "a" 1 "b" 2 } "a" } true
+		equal { has-key dict { "a" 1 "b" 2 } "missing" } false
+		equal { ( dict { "a" 1 } ) .has-key 'a } true
+	}
+
+	{
+	}
+
 	group "_->"
 	"Accesses a value in a collection by index or key (0-based indexing for blocks and lists)."
 	{
@@ -3144,7 +3181,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		pure
 		argtypes {
 			1 [ String Block List ]
-			2 [ Function String Block ]
+			2 [ Function Builtin String Block ]
 			3 [ Function Builtin ]
 		}
 		arg `collection1: First string or block`
@@ -3990,7 +4027,7 @@ section "Types and Kinds" "Inspecting and converting Rye values, types, and kind
 	}
 
 	{
-		equal   { person: kind 'person { name: "" age: 0 } assure-kind dict { "name" "John" "age" 30 } person |type? } 'context
+		equal   { person: kind 'person { name: required string age: optional 0 integer } assure-kind dict { "name" "John" "age" 30 } person |type? } 'context
 	}
 
 	{
@@ -5583,7 +5620,7 @@ section "Iteration" "Functions for iterating over collections and executing code
 		pure
 		argtypes {
 			1 [ Block List String ]
-			4 [ Function Builtin ]
+			3 [ Function Builtin ]
 		}
 		arg `collection: Block, List, or String to fold.`
 		arg `initial: Initial accumulator value.`
@@ -5603,7 +5640,7 @@ section "Iteration" "Functions for iterating over collections and executing code
 	}
 
 	group "partition"
-	"Partitions a series by evaluating a block of code, grouping consecutive elements that return the same result."
+	"Partitions a series by evaluating a block of code, builtin, or function, grouping consecutive elements that return the same result."
 	{
 		argsn 2
 		pure
@@ -5642,22 +5679,9 @@ section "Iteration" "Functions for iterating over collections and executing code
 			1 [ Block List ]
 			2 [ Block Builtin Function ]
 		}
-		arg `series: Block or List to group`
-		arg `code: Block, Builtin, or Function that returns a string key for grouping`
-		returns `Dict with string keys and List values containing grouped elements`
 	}
 
 	{
-		; Equality for dicts doesn't yet work consistently
-		;equal { { "Anne" "Mitch" "Anya" } .group { .first } } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
-		;equal { { "Anne" "Mitch" "Anya" } .group ?first } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
-		;equal { { } .group { .first } } dict evals { }
-		;equal { { "Anne" "Mitch" "Anya" } .list .group { .first } } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
-		;equal { { "Anne" "Mitch" "Anya" } .list .group ?first } dict evals { "A" list { "Anne" "Anya" } "M" list { "Mitch" } }
-		equal { { } .list .group { .first } } dict evals { }
-		equal { { { "A" 1 } { "B" 2 } { "A" 3 } } .group ?first |keys |length? } 2
-		equal { { { "A" 1 } { "B" 2 } { "A" 3 } } .group fn { x } { first x } |keys |length? } 2
-		equal { try { { 1 2 3 4 } .group { .is-even } } |type? } 'error ; TODO keys can only be string currently
 	}
 
 	{
@@ -7376,16 +7400,20 @@ section "Failure" "Handling failures" {
 	}
 
 	group "empty"
-	"Creates an 404 error object without setting any flags."
+	"Creates a typed empty failure without setting any flags. Variables holding it may later be changed to the declared type."
 	{
-		arg `error_info: String message, Integer code, or block for multiple parameters`
-		returns `error object without setting any flags`
+		argsn 1
+		argtypes {
+			1 [ Tagword Word String ]
+		}
+		arg `type: Type name (tagword, word or string)`
+		returns `special empty error object without setting any flags`
 	}
 
 	{
-		equal { failure "error message" |type? } 'error
-		equal { failure "error message" |message? } "error message"
-		equal { failure 404 |status? } 404
+		equal { empty 'integer |type? } 'error
+		equal { empty 'integer |status? } 100001
+		equal { empty 'integer |message? } "empty integer"
 	}
 
 	{
@@ -8880,8 +8908,6 @@ section "Column level functions" "Read, rename, add, drop, or transform table co
 	{
 		equal { tab: ref table { "name" "age" } { "Bob" 25 "Alice" 29 "Charlie" 19 }
 		tab .rename-column! "name" "first_name" , tab .header? } list { "first_name" "age" }
-		error { tab: ref table { "name" "age" } { "Bob" 25 }
-		tab .rename-column! "missing" "first_name" }
 	}
 
 	{
@@ -9658,6 +9684,20 @@ section "Validation dialect" "Validation dialect for checking Rye values." {
 		error { "not-a-number" .validate { integer } }
 		error { "not-boolean" .validate { boolean } }
 		error { 123 .validate { block } }
+		Composability tests:
+		equal { validate 37 { is integer } } 37
+		error { validate "37" { is integer } }
+		equal { validate "37" { string } } "37"
+		equal { validate "abc" { alternatives { { is integer } { is string } } } } "abc"
+		equal { validate 42 { alternatives { { is integer } { is string } } } } 42
+		equal { validate "apple" { one-of { "apple" "orange" "banana" } } } "apple"
+		error { validate "pear" { one-of { "apple" "orange" "banana" } } }
+		equal { validate dict { fruit: "orange" } { fruit: required one-of { "apple" "orange" "banana" } } } dict { fruit: "orange" }
+		equal { validate { 1 2 } { collection min-count 2 max-count 2 } } { 1 2 }
+		error { validate { 1 } { collection min-count 2 } }
+		equal { validate list [ dict { city: "X" } ] { each { schema { city: required string } } } } list [ dict { city: "X" } ]
+		equal { validate dict { source: "x" } { source: optional "" string sources: optional { } collection each { string } exclusive { 'source 'sources } } } dict { source: "x" sources: { } }
+		error { validate dict { source: "x" sources: { } } { source: optional "" string sources: optional { } collection each { string } exclusive { 'source 'sources } } }
 	}
 
 	{

@@ -1872,7 +1872,7 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { sort\by { 6 12 1 } fn { a b } { a > b } } { 12 6 1 }
 	// equal { sort\by { { x 6 } { x 12 } { x 1 } } fn { a b } { second a |< second b } } { { x 1 } { x 6 } { x 12 } }
 	// equal { sort\by list { 5 3 1 4 } fn { a b } { a > b } } list { 5 4 3 1 }
-	// equal { sort\by { 6 12 1 } ?greater } { 12 6 1 }
+	// equal { sort\by { 6 12 1 } ?_> } { 12 6 1 }
 	// Args:
 	// * collection: Block or list to sort
 	// * comparator: Function or builtin that takes two arguments and returns a truthy value if they are in the correct order

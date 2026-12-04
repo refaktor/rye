@@ -731,6 +731,60 @@ section "File Operations" "File system operations and file manipulation" {
 	{
 	}
 
+	group "reader//Read\\line"
+	"Reads the next line from a reader. Returns void at end of input; an empty line returns an empty string."
+	{
+		argsn 1
+		arg `reader: native reader object`
+		returns `next line as a string, or void at end of input`
+	}
+
+	{
+	}
+
+	{
+	}
+
+	group "reader//Read-line"
+	"Reads the next line from a reader. Returns void at end of input; an empty line returns an empty string."
+	{
+		argsn 1
+		arg `reader: native reader object`
+		returns `next line as a string, or void at end of input`
+	}
+
+	{
+	}
+
+	{
+	}
+
+	group "stdin//Read-line"
+	"Reads the next line from standard input. Returns void at end of input."
+	{
+		arg `none`
+		returns `next line from standard input as a string, or void at end of input`
+	}
+
+	{
+	}
+
+	{
+	}
+
+	group "read-line"
+	"Reads the next line from standard input. Returns void at end of input."
+	{
+		arg `none`
+		returns `next line from standard input as a string, or void at end of input`
+	}
+
+	{
+	}
+
+	{
+	}
+
 	group "reader//Close"
 	"Closes a reader if it implements io.Closer."
 	{
@@ -963,6 +1017,34 @@ section "File Operations" "File system operations and file manipulation" {
 		arg `writer: native writer object`
 		arg `content: string to write`
 		returns `the writer object if successful`
+	}
+
+	{
+	}
+
+	{
+	}
+
+	group "writer//Flush"
+	"Flushes buffered data to the underlying writer."
+	{
+		argsn 1
+		arg `writer: native writer object`
+		returns `empty string if successful`
+	}
+
+	{
+	}
+
+	{
+	}
+
+	group "writer//Close"
+	"Flushes and closes a writer when it implements io.Closer. Standard streams are flushed but never closed."
+	{
+		argsn 1
+		arg `writer: native writer object`
+		returns `empty string if successful`
 	}
 
 	{
@@ -1367,6 +1449,20 @@ section "HTTPs Operations" "Web requests and HTTP protocol functions" {
 	{
 		argsn 1
 		arg `response: native https-response object`
+		returns `empty string if close succeeds`
+	}
+
+	{
+	}
+
+	{
+	}
+
+	group "http-response//Close-body!"
+	"Closes the HTTP response body to free network resources."
+	{
+		argsn 1
+		arg `response: native http-response object`
 		returns `empty string if close succeeds`
 	}
 
@@ -3617,6 +3713,49 @@ section "HTTP Request Functions" "Extracting data from HTTP requests." {
 	{
 		argsn 1
 		arg `response: native https-response object`
+		returns `string containing the HTTP status text (OK, Not Found, Internal Server Error, etc.)`
+	}
+
+	{
+	}
+
+	{
+	}
+
+	group "http-response//Header?"
+	"Get header value from an HTTP response."
+	{
+		argsn 2
+		arg `response: native http-response object`
+		arg `name: string containing the header name`
+		returns `string containing the header value (empty when absent)`
+	}
+
+	{
+	}
+
+	{
+	}
+
+	group "http-response//Status?"
+	"Gets the HTTP status code from an HTTP response object."
+	{
+		argsn 1
+		arg `response: native http-response object`
+		returns `integer containing the HTTP status code (200, 404, 500, etc.)`
+	}
+
+	{
+	}
+
+	{
+	}
+
+	group "http-response//Status-text?"
+	"Gets the HTTP status text from an HTTP response object."
+	{
+		argsn 1
+		arg `response: native http-response object`
 		returns `string containing the HTTP status text (OK, Not Found, Internal Server Error, etc.)`
 	}
 
