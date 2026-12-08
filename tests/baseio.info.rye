@@ -980,6 +980,22 @@ section "File Operations" "File system operations and file manipulation" {
 	{
 	}
 
+	group "file-uri//Append"
+	"Appends content to a file, creating it if it does not exist."
+	{
+		argsn 2
+		arg `path: uri representing the file to append to`
+		arg `content: string or bytes to append to the file`
+		returns `the content that was appended`
+	}
+
+	{
+		equal { Append (os/mktemp ++ "/append.txt") "appended\n" } "appended\n"
+	}
+
+	{
+	}
+
 	group "write\\bytes"
 	"Writes bytes to a file."
 	{
