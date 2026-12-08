@@ -45,7 +45,7 @@ var builtins_baseio = map[string]*env.Builtin{
 	"save\\current": {
 		Effect: env.EffOutput,
 		Argsn:  0,
-		Doc:    "Saves current state of the program to a file.",
+		Doc:    "Saves the current program state to a timestamped console_<time>.rye file in the working directory.",
 		Pure:   false,
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) (res env.Object) {
 			s := ps.Dump()
@@ -54,7 +54,7 @@ var builtins_baseio = map[string]*env.Builtin{
 			err := os.WriteFile(fileName, []byte(s), 0600)
 			if err != nil {
 				ps.FailureFlag = true
-				return evaldo.MakeBuiltinError(ps, fmt.Sprintf("error writing state: %s", err.Error()), "save\\state")
+				return evaldo.MakeBuiltinError(ps, fmt.Sprintf("error writing state: %s", err.Error()), "save\\current")
 			}
 			fmt.Println("State current context to \033[1m" + fileName + "\033[0m.")
 			return *env.NewInteger(1)
@@ -64,7 +64,7 @@ var builtins_baseio = map[string]*env.Builtin{
 	"save\\current\\secure": {
 		Effect: env.EffOutput,
 		Argsn:  0,
-		Doc:    "Saves current state of the program to a file with password protection.",
+		Doc:    "Prompts for a password and saves the current program state to a timestamped console_<time>.rye.enc file.",
 		Pure:   false,
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) (res env.Object) {
 			s := ps.Dump()
@@ -78,7 +78,10 @@ var builtins_baseio = map[string]*env.Builtin{
 			}
 			password := string(bytePassword)
 
-			util.SaveSecure(s, fileName, password)
+			if err := util.SaveSecureE(s, fileName, password); err != nil {
+				ps.FailureFlag = true
+				return evaldo.MakeBuiltinError(ps, fmt.Sprintf("error writing secure state: %s", err.Error()), "save\\current\\secure")
+			}
 			fmt.Println("State current context to \033[1m" + fileName + "\033[0m.")
 			return *env.NewInteger(1)
 		},
@@ -91,16 +94,20 @@ var builtins_baseio = map[string]*env.Builtin{
 	"file-uri//Import": { // **
 		Effect: env.EffInput,
 		Argsn:  1,
-		Doc:    "Imports a file, loads and does it from script local path.",
+		Doc:    "Imports and evaluates a file:// URI as a Rye script. Relative paths are resolved against the current script; returns the last value produced by the imported script.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch s1 := arg0.(type) {
 			case env.Uri:
+				if !isFileURI(ps, s1) {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "expected a file:// URI", "file-uri//Import")
+				}
 				block_, script_ := evaldo.LoadScriptLocalFile(ps, s1)
 				ps.Res = evaldo.EvaluateLoadedValue(ps, block_, script_, false)
 				ps.ScriptPath = script_
 				return ps.Res
 			default:
-				return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, "import")
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, "file-uri//Import")
 			}
 		},
 	},
@@ -108,17 +115,21 @@ var builtins_baseio = map[string]*env.Builtin{
 	"file-uri//Import\\live": { // **
 		Effect: env.EffInput,
 		Argsn:  1,
-		Doc:    "Imports a file, loads and does it from script local path.",
+		Doc:    "Imports and evaluates a file:// URI as a Rye script, and registers the file with the live-reload watcher. Relative paths are resolved against the current script.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch s1 := arg0.(type) {
 			case env.Uri:
+				if !isFileURI(ps, s1) {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "expected a file:// URI", "file-uri//Import\\live")
+				}
 				block_, script_ := evaldo.LoadScriptLocalFile(ps, s1)
 				ps.Res = evaldo.EvaluateLoadedValue(ps, block_, script_, false)
 				ps.LiveObj.Add(s1.GetPath()) // add to watcher
 				ps.ScriptPath = script_
 				return ps.Res
 			default:
-				return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, "import\\live")
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, "file-uri//Import\\live")
 			}
 		},
 	},
@@ -126,23 +137,22 @@ var builtins_baseio = map[string]*env.Builtin{
 	"file-uri//Load": { // **
 		Effect: env.EffInput,
 		Argsn:  1,
-		Doc:    "Loads a file URI into Rye values.",
+		Doc:    "Loads a file:// URI and parses its contents into a Rye block without evaluating it.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch s1 := arg0.(type) {
 			case env.Uri:
-				var str string
-				fileIdx, _ := ps.Idx.GetIndex("file")
-				if s1.Scheme.Index == fileIdx {
-					b, err := os.ReadFile(s1.GetPath())
-					if err != nil {
-						ps.FailureFlag = true
-						return env.NewError(err.Error())
-					}
-					str = string(b)
+				if !isFileURI(ps, s1) {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "expected a file:// URI", "file-uri//Load")
+				}
+				b, err := os.ReadFile(s1.GetPath())
+				if err != nil {
+					ps.FailureFlag = true
+					return env.NewError(err.Error())
 				}
 				scrip := ps.ScriptPath
 				ps.ScriptPath = s1.GetPath()
-				block := loader.LoadString(str, false, ps)
+				block := loader.LoadString(string(b), false, ps)
 				ps.ScriptPath = scrip
 				return block
 			default:
@@ -155,30 +165,29 @@ var builtins_baseio = map[string]*env.Builtin{
 	"load\\mod\\file": { // **
 		Effect: env.EffInput,
 		Argsn:  1,
-		Doc:    "Loads a file URI into Rye values, allowing modification of words during load.",
+		Doc:    "Loads a file:// URI into a Rye block with word-modification enabled during parsing; the block is not evaluated.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch s1 := arg0.(type) {
 			case env.Uri:
-				var str string
-				fileIdx, _ := ps.Idx.GetIndex("file")
-				if s1.Scheme.Index == fileIdx {
-					b, err := os.ReadFile(s1.GetPath())
-					if err != nil {
-						ps.FailureFlag = true
-						return env.NewError(err.Error())
-					}
-					str = string(b)
+				if !isFileURI(ps, s1) {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "expected a file:// URI", "load\\mod\\file")
+				}
+				b, err := os.ReadFile(s1.GetPath())
+				if err != nil {
+					ps.FailureFlag = true
+					return env.NewError(err.Error())
 				}
 				scrip := ps.ScriptPath
 				ps.AllowMod = true
 				ps.ScriptPath = s1.GetPath()
-				block := loader.LoadString(str, false, ps)
+				block := loader.LoadString(string(b), false, ps)
 				ps.AllowMod = false
 				ps.ScriptPath = scrip
 				return block
 			default:
 				ps.FailureFlag = true
-				return env.NewError("Must be a file URI")
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, "load\\mod\\file")
 			}
 		},
 	},
@@ -186,31 +195,30 @@ var builtins_baseio = map[string]*env.Builtin{
 	"load\\live": { // **
 		Effect: env.EffInput,
 		Argsn:  1,
-		Doc:    "Loads a file URI into Rye values, allows modification of words, and watches for changes.",
+		Doc:    "Loads a file:// URI into a Rye block with word-modification enabled, and registers the file with the live-reload watcher; the block is not evaluated.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch s1 := arg0.(type) {
 			case env.Uri:
-				var str string
-				fileIdx, _ := ps.Idx.GetIndex("file")
-				if s1.Scheme.Index == fileIdx {
-					b, err := os.ReadFile(s1.GetPath())
-					ps.LiveObj.Add(s1.GetPath()) // add to watcher
-					if err != nil {
-						ps.FailureFlag = true
-						return env.NewError(err.Error())
-					}
-					str = string(b)
+				if !isFileURI(ps, s1) {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "expected a file:// URI", "load\\live")
 				}
+				b, err := os.ReadFile(s1.GetPath())
+				if err != nil {
+					ps.FailureFlag = true
+					return env.NewError(err.Error())
+				}
+				ps.LiveObj.Add(s1.GetPath()) // add to watcher
 				scrip := ps.ScriptPath
 				ps.AllowMod = true
 				ps.ScriptPath = s1.GetPath()
-				block := loader.LoadString(str, false, ps)
+				block := loader.LoadString(string(b), false, ps)
 				ps.AllowMod = false
 				ps.ScriptPath = scrip
 				return block
 			default:
 				ps.FailureFlag = true
-				return env.NewError("Must be a file URI")
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, "load\\live")
 			}
 		},
 	},
@@ -259,11 +267,12 @@ var builtins_baseio = map[string]*env.Builtin{
 	// Args:
 	// * cmd: Shell command string to execute and capture output
 	// Returns:
-	// * string containing captured stdout (stderr on error)
+	// * string containing captured stdout on success; on failure returns an
+	//   error containing stderr (or the underlying process error)
 	"scmd\\capture": {
 		Effect: env.EffIO,
 		Argsn:  1,
-		Doc:    "Execute a shell command and capture the output, return it as string",
+		Doc:    "Executes a shell command and returns its captured stdout. On failure, returns an error containing stderr or the process error.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch s0 := arg0.(type) {
 			case env.String:
@@ -301,7 +310,7 @@ var builtins_baseio = map[string]*env.Builtin{
 	"exit": { // **
 		Effect: env.EffOutput,
 		Argsn:  1,
-		Doc:    "Exits the process with the given integer status code (or 0 for any non-integer).",
+		Doc:    "Exits the process immediately with the integer status code, or prints a non-integer value and exits with 0. This builtin does not return.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			util.BeforeExit()
 			switch code := arg0.(type) {
@@ -326,7 +335,7 @@ var builtins_baseio = map[string]*env.Builtin{
 	"die": {
 		Effect: env.EffOutput,
 		Argsn:  1,
-		Doc:    "Displays a failure value (or a string converted to one) and exits the process with status 1.",
+		Doc:    "Renders a failure value (or a string converted to one) to stdout and exits the process with status 1. This builtin does not return.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			var failure env.Object
 			switch value := arg0.(type) {
@@ -366,7 +375,7 @@ var builtins_baseio = map[string]*env.Builtin{
 	"rye-runtime//Args\\strings?": {
 		Effect: env.EffInput,
 		Argsn:  0,
-		Doc:    "Returns application arguments as a block of unchanged strings, preserving numeric spelling and argument boundaries.",
+		Doc:    "Returns application arguments as a block of unchanged strings, preserving numeric spelling, empty values, and argument boundaries.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			return ps.CommandLineArgsBlock()
 		},
@@ -381,7 +390,7 @@ var builtins_baseio = map[string]*env.Builtin{
 	"rye-runtime//Args\\raw?": {
 		Effect: env.EffInput,
 		Argsn:  1,
-		Doc:    "Returns raw command line arguments joined as a single string.",
+		Doc:    "Returns raw command line arguments joined with single spaces. The separator argument is currently ignored; pass _ for forward compatibility.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			return *env.NewString(strings.Join(ps.CommandLineArgs(), " "))
 		},
@@ -397,7 +406,7 @@ var builtins_baseio = map[string]*env.Builtin{
 	"rye-runtime//History?": {
 		Effect: env.EffInput,
 		Argsn:  2,
-		Doc:    "Returns a block of the last N lines from REPL history.",
+		Doc:    "Returns a block of the last N lines from REPL history; fails when history is unavailable (for example, outside the REPL).",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch n := arg1.(type) {
 			case env.Integer:
@@ -572,15 +581,16 @@ var builtins_baseio = map[string]*env.Builtin{
 	// Args: spec (string or block of strings). Spec format examples:
 	//   "/proj:r,/proj/bin:rx,/tmp:rw" or block [ "/proj:r" "/proj/bin:rx" "/tmp:rw" ]
 	// Modes:
-	//   r  => read-only (files + dirs)
-	//   rw => read-write (files + dirs)
-	//   rx => read + execute (dir => RX for files under it; file => exec)
+	//   r  => read access (recursive for directories). go-landlock's read rules
+	//         also grant execute, so "r" and "rx" are currently equivalent.
+	//   rw => read-write access (recursive for directories)
+	//   rx => read + execute access (recursive for directories; individual files get read + execute)
 	// Returns: 'ok tagword on success; error on failure
 	// Notes: Call early in the script; applies process-wide and is irreversible.
 	"rye-runtime//Landlock-only": {
 		Effect: env.EffOutput,
 		Argsn:  1,
-		Doc:    "Immediately restrict filesystem access to the provided list of paths with modes r, rw, or rx. Example: rye-runtime//Landlock-only \"/proj:r,/tmp:rw,/proj/bin:rx\"",
+		Doc:    "Immediately restrict filesystem access to the provided list of paths with modes r, rw, or rx. Directories are treated recursively; example: rye-runtime//Landlock-only \"/proj:r,/tmp:rw,/proj/bin:rx\"",
 		Pure:   false,
 		Fn: func(ps *env.ProgramState, arg0 env.Object, _ env.Object, _ env.Object, _ env.Object, _ env.Object) env.Object {
 			// Parse spec(s)
@@ -625,16 +635,33 @@ var builtins_baseio = map[string]*env.Builtin{
 				if err == nil {
 					path = abs
 				}
+				info, err := os.Stat(path)
+				if err != nil {
+					return *env.NewError(fmt.Sprintf("Landlock-only: cannot stat %s: %v", path, err))
+				}
+				isDir := info.IsDir()
 				// Assemble rules based on mode
 				switch mode {
 				case "r":
-					rules = append(rules, landlock.RODirs(path), landlock.ROFiles(path))
+					if isDir {
+						rules = append(rules, landlock.RODirs(path), landlock.ROFiles(path))
+					} else {
+						rules = append(rules, landlock.ROFiles(path))
+					}
 				case "rw":
-					rules = append(rules, landlock.RWDirs(path), landlock.RWFiles(path))
+					if isDir {
+						rules = append(rules, landlock.RWDirs(path), landlock.RWFiles(path))
+					} else {
+						rules = append(rules, landlock.RWFiles(path))
+					}
 				case "rx":
-					// Read-only access; execution cannot be explicitly granted per-file via landlock-go API.
-					// Best-effort: allow RO on the path; for executables, scripts should add the parent dir with rx in separate entries if needed.
-					rules = append(rules, landlock.RODirs(path), landlock.ROFiles(path))
+					// RODirs and ROFiles both include the execute access right, so these
+					// grant read + execute (recursively for directories).
+					if isDir {
+						rules = append(rules, landlock.RODirs(path), landlock.ROFiles(path))
+					} else {
+						rules = append(rules, landlock.ROFiles(path))
+					}
 				default:
 					return *env.NewError("Landlock-only: invalid mode (use r, rw, or rx)")
 				}
@@ -813,7 +840,11 @@ var builtins_baseio = map[string]*env.Builtin{
 			switch bloc := arg0.(type) {
 			case env.Block:
 				old := os.Stdout // keep backup of the real stdout
-				r, w, _ := os.Pipe()
+				r, w, err := os.Pipe()
+				if err != nil {
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("error creating pipe: %v", err), "capture-stdout")
+				}
 				os.Stdout = w
 
 				outC := make(chan string, 1000)
@@ -863,6 +894,11 @@ var builtins_baseio = map[string]*env.Builtin{
 // ---------------------------------------------------------------------------
 // Private helpers shared by the args builtins
 // ---------------------------------------------------------------------------
+
+func isFileURI(ps *env.ProgramState, u env.Uri) bool {
+	fileIdx, ok := ps.Idx.GetIndex("file")
+	return ok && u.Scheme.Index == fileIdx
+}
 
 func ryeItselfArgsParsed(ps *env.ProgramState) env.Object {
 	args := ps.CommandLineArgs()
