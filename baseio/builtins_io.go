@@ -137,6 +137,72 @@ func isStandardStream(f *os.File) bool {
 	return f == os.Stdin || f == os.Stdout || f == os.Stderr
 }
 
+// writeFileURI writes a string, bytes value or Go-bytes native to the file
+// referenced by arg0. When appendMode is true, the file is created if needed
+// and the data is appended instead of replacing the existing content.
+func writeFileURI(ps *env.ProgramState, builtin string, appendMode bool, arg0 env.Object, arg1 env.Object) env.Object {
+	profile, exists := os.LookupEnv("RYE_SECCOMP_PROFILE")
+	if exists && profile == "readonly" {
+		action := "write"
+		if appendMode {
+			action = "append"
+		}
+		ps.FailureFlag = true
+		return evaldo.MakeBuiltinError(ps, action+" operation blocked by readonly seccomp profile", builtin)
+	}
+
+	file, ok := arg0.(env.Uri)
+	if !ok {
+		ps.FailureFlag = true
+		return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, builtin)
+	}
+
+	var data []byte
+	switch s := arg1.(type) {
+	case env.String:
+		data = []byte(s.Value)
+	case env.Bytes:
+		data = s.Value
+	case env.Native:
+		if ps.Idx.GetWord(s.GetKind()) != "Go-bytes" {
+			ps.FailureFlag = true
+			return evaldo.MakeBuiltinError(ps, "Expected a Go-bytes object", builtin)
+		}
+		bytesValue, ok := s.Value.([]byte)
+		if !ok {
+			ps.FailureFlag = true
+			return evaldo.MakeBuiltinError(ps, "Go-bytes object does not contain a byte slice", builtin)
+		}
+		data = bytesValue
+	default:
+		ps.FailureFlag = true
+		return evaldo.MakeArgError(ps, 2, []env.Type{env.StringType, env.BytesType, env.NativeType}, builtin)
+	}
+
+	if appendMode {
+		f, err := os.OpenFile(file.GetPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+		if err != nil {
+			ps.FailureFlag = true
+			return evaldo.MakeBuiltinError(ps, err.Error(), builtin)
+		}
+		_, writeErr := f.Write(data)
+		closeErr := f.Close()
+		if writeErr != nil {
+			ps.FailureFlag = true
+			return evaldo.MakeBuiltinError(ps, writeErr.Error(), builtin)
+		}
+		if closeErr != nil {
+			ps.FailureFlag = true
+			return evaldo.MakeBuiltinError(ps, closeErr.Error(), builtin)
+		}
+	} else if err := os.WriteFile(file.GetPath(), data, 0644); err != nil {
+		ps.FailureFlag = true
+		return evaldo.MakeBuiltinError(ps, err.Error(), builtin)
+	}
+
+	return arg1
+}
+
 // httpCallTimeout bounds blocking request//Call operations so a stalled
 // server cannot hang a script or service forever
 // This is temp approach, as not it's per runtime defined, but we should probably be
@@ -1203,46 +1269,23 @@ var Builtins_io = map[string]*env.Builtin{
 		Argsn:  2,
 		Doc:    "Writes content to a file.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			// Check if we're in readonly mode
-			profile, exists := os.LookupEnv("RYE_SECCOMP_PROFILE")
-			if exists && profile == "readonly" {
-				ps.FailureFlag = true
-				return evaldo.MakeBuiltinError(ps, "write operation blocked by readonly seccomp profile", "file-uri//Write")
-			}
+			return writeFileURI(ps, "file-uri//Write", false, arg0, arg1)
+		},
+	},
 
-			// If not in readonly mode, proceed with the original function
-			switch f := arg0.(type) {
-			case env.Uri:
-				var data []byte
-				switch s := arg1.(type) {
-				case env.String:
-					data = []byte(s.Value)
-				case env.Bytes:
-					data = s.Value
-				case env.Native:
-					if ps.Idx.GetWord(s.GetKind()) != "Go-bytes" {
-						ps.FailureFlag = true
-						return evaldo.MakeBuiltinError(ps, "Expected a Go-bytes object", "file-uri//Write")
-					}
-					bytesValue, ok := s.Value.([]byte)
-					if !ok {
-						ps.FailureFlag = true
-						return evaldo.MakeBuiltinError(ps, "Go-bytes object does not contain a byte slice", "file-uri//Write")
-					}
-					data = bytesValue
-				default:
-					ps.FailureFlag = true
-					return evaldo.MakeArgError(ps, 2, []env.Type{env.StringType, env.BytesType, env.NativeType}, "file-uri//Write")
-				}
-				if err := os.WriteFile(f.GetPath(), data, 0644); err != nil {
-					ps.FailureFlag = true
-					return evaldo.MakeBuiltinError(ps, err.Error(), "file-uri//Write")
-				}
-				return arg1
-			default:
-				ps.FailureFlag = true
-				return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, "file-uri//Write")
-			}
+	// Tests:
+	// equal { Append (os/mktemp ++ "/append.txt") "appended\n" } "appended\n"
+	// Args:
+	// * path: uri representing the file to append to
+	// * content: string or bytes to append to the file
+	// Returns:
+	// * the content that was appended
+	"file-uri//Append": {
+		Effect: env.EffOutput,
+		Argsn:  2,
+		Doc:    "Appends content to a file, creating it if it does not exist.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			return writeFileURI(ps, "file-uri//Append", true, arg0, arg1)
 		},
 	},
 
