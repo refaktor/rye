@@ -12,21 +12,25 @@ import (
 )
 
 func SaveSecure(textToEncrypt string, filename string, password string) {
-	// Example usage
-	// password := "your-password"
-	// textToEncrypt := "Hello, World!"
+	if err := SaveSecureE(textToEncrypt, filename, password); err != nil {
+		panic(err)
+	}
+}
 
+// SaveSecureE encrypts textToEncrypt and writes it to filename, returning any
+// encryption or filesystem error to the caller instead of panicking.
+func SaveSecureE(textToEncrypt string, filename string, password string) error {
 	// Encrypt
 	encryptedData, err := encrypt([]byte(textToEncrypt), password)
 	if err != nil {
-		panic(err)
+		return err
 	}
 
 	// Write encrypted data to a file
-	err = os.WriteFile(filename, encryptedData, 0600)
-	if err != nil {
-		panic(err)
+	if err := os.WriteFile(filename, encryptedData, 0600); err != nil {
+		return err
 	}
+	return nil
 }
 
 func ReadSecure(filename string, password string) string {
