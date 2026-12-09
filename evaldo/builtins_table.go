@@ -205,6 +205,7 @@ var Builtins_table = map[string]*env.Builtin{
 				for key := range k {
 					keys = append(keys, key)
 				}
+				sort.Strings(keys)
 				spr := env.NewTable(keys)
 				for _, obj := range data.S {
 					switch dict := obj.(type) {
@@ -246,6 +247,7 @@ var Builtins_table = map[string]*env.Builtin{
 				for key := range k {
 					keys = append(keys, key)
 				}
+				sort.Strings(keys)
 				spr := env.NewTable(keys)
 				for _, obj := range data {
 					row := make([]any, len(keys))
@@ -1588,11 +1590,11 @@ var Builtins_table = map[string]*env.Builtin{
 						switch replaceBlock := arg3.(type) {
 						case env.Block:
 							if replaceBlock.Series.Len() != 2 {
-								return MakeBuiltinError(ps, "Replacement block must contain a regex object and replacement string.", "genadd-umn")
+								return MakeBuiltinError(ps, "Replacement block must contain a regex object and replacement string.", "gen-column")
 							}
 							regexNative, ok := replaceBlock.Series.S[0].(env.Native)
 							if !ok {
-								return MakeBuiltinError(ps, "First element of replacement block must be a regex object.", "genaddumn")
+								return MakeBuiltinError(ps, "First element of replacement block must be a regex object.", "gen-column")
 							}
 							regex, ok := regexNative.Value.(*regexp.Regexp)
 							if !ok {
@@ -1765,7 +1767,7 @@ var Builtins_table = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			dir, ok := arg2.(env.Word)
 			if !ok {
-				return MakeArgError(ps, 3, []env.Type{env.WordType}, "sort-by!")
+				return MakeArgError(ps, 3, []env.Type{env.WordType}, "order-by!")
 			}
 			var dirAsc bool
 			if dir.Index == ps.Idx.IndexWord("asc") {
@@ -1773,7 +1775,7 @@ var Builtins_table = map[string]*env.Builtin{
 			} else if dir.Index == ps.Idx.IndexWord("desc") {
 				dirAsc = false
 			} else {
-				return MakeBuiltinError(ps, "Direction can be just asc or desc.", "sort-by!")
+				return MakeBuiltinError(ps, "Direction can be just asc or desc.", "order-by!")
 			}
 			switch spr := arg0.(type) {
 			case env.Table:
@@ -1793,10 +1795,10 @@ var Builtins_table = map[string]*env.Builtin{
 					}
 					return spr
 				default:
-					return MakeArgError(ps, 2, []env.Type{env.WordType}, "sort-by!")
+					return MakeArgError(ps, 2, []env.Type{env.WordType}, "order-by!")
 				}
 			default:
-				return MakeArgError(ps, 1, []env.Type{env.TableType}, "sort-by!")
+				return MakeArgError(ps, 1, []env.Type{env.TableType}, "order-by!")
 			}
 		},
 	},
@@ -1821,7 +1823,7 @@ var Builtins_table = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			dir, ok := arg2.(env.Word)
 			if !ok {
-				return MakeArgError(ps, 3, []env.Type{env.WordType}, "sort-by!")
+				return MakeArgError(ps, 3, []env.Type{env.WordType}, "order-by")
 			}
 			var dirAsc bool
 			if dir.Index == ps.Idx.IndexWord("asc") {
@@ -1829,7 +1831,7 @@ var Builtins_table = map[string]*env.Builtin{
 			} else if dir.Index == ps.Idx.IndexWord("desc") {
 				dirAsc = false
 			} else {
-				return MakeBuiltinError(ps, "Direction can be just asc or desc.", "sort-by!")
+				return MakeBuiltinError(ps, "Direction can be just asc or desc.", "order-by")
 			}
 			switch spr := arg0.(type) {
 			case env.Table:
@@ -1853,10 +1855,10 @@ var Builtins_table = map[string]*env.Builtin{
 					}
 					return *newSpr
 				default:
-					return MakeArgError(ps, 2, []env.Type{env.WordType}, "sort-by!")
+					return MakeArgError(ps, 2, []env.Type{env.WordType}, "order-by")
 				}
 			default:
-				return MakeArgError(ps, 1, []env.Type{env.TableType}, "sort-by!")
+				return MakeArgError(ps, 1, []env.Type{env.TableType}, "order-by")
 			}
 		},
 	},
@@ -2078,12 +2080,12 @@ var Builtins_table = map[string]*env.Builtin{
 	//  equal {
 	//    table { "name" "val" } { "a" 1 "b" 6 "a" 5 "b" 10 "a" 7 }
 	// 	  |group-by 'name { 'name count 'val sum } |column? "val_sum" |sort
-	//   } { 13.0 16.0 }
+	//   } { 13 16 }
 	// Tests:
 	//  equal {
 	//    table { "name" "val" } { "a" 1 "b" 6 "a" 5 "b" 10 "a" 7 }
 	// 	  |group-by 'name { 'name count 'val min } |column? "val_min" |sort
-	//   } { 1.0 6.0 }
+	//   } { 1 6 }
 	// Tests:
 	//  equal {
 	//    table { "name" "val" } { "a" 1 "b" 6 "a" 5 "b" 10 "a" 12 }
@@ -2139,6 +2141,9 @@ var Builtins_table = map[string]*env.Builtin{
 						return MakeBuiltinError(ps, "Aggregation block must contain pairs of column name and function for each aggregation.", "group-by")
 					}
 					aggregations := make(map[string][]string)
+					// Preserve the order aggregation columns were specified in, so the
+					// result table's column order is deterministic.
+					aggColsOrder := make([]string, 0, len(aggBlock.Series.S)/2)
 					for i := 0; i < len(aggBlock.Series.S); i += 2 {
 						col := aggBlock.Series.S[i]
 						fun, ok := aggBlock.Series.S[i+1].(env.Word)
@@ -2155,13 +2160,15 @@ var Builtins_table = map[string]*env.Builtin{
 							return MakeBuiltinError(ps, "Aggregation column must be a word or string", "group-by")
 						}
 						funStr := ps.Idx.GetWord(fun.Index)
+						colAgg := colStr + "_" + strings.ReplaceAll(funStr, "-", "_")
 						aggregations[colStr] = append(aggregations[colStr], funStr)
+						aggColsOrder = append(aggColsOrder, colAgg)
 					}
 					switch col := arg1.(type) {
 					case env.Word:
-						return GroupBy(ps, spr, []string{ps.Idx.GetWord(col.Index)}, aggregations)
+						return GroupBy(ps, spr, []string{ps.Idx.GetWord(col.Index)}, aggregations, aggColsOrder)
 					case env.String:
-						return GroupBy(ps, spr, []string{col.Value}, aggregations)
+						return GroupBy(ps, spr, []string{col.Value}, aggregations, aggColsOrder)
 					case env.Block:
 						cols := make([]string, col.Series.Len())
 						for c := range col.Series.S {
@@ -2176,7 +2183,7 @@ var Builtins_table = map[string]*env.Builtin{
 								return MakeBuiltinError(ps, "Block must contain only strings or words for column names", "group-by")
 							}
 						}
-						return GroupBy(ps, spr, cols, aggregations)
+						return GroupBy(ps, spr, cols, aggregations, aggColsOrder)
 					default:
 						return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType, env.BlockType}, "group-by")
 					}
@@ -3243,7 +3250,7 @@ func SortByColumn(ps *env.ProgramState, s *env.Table, name string) {
 		return greaterThanNew(s.Rows[j].Values[idx].(env.Object), s.Rows[i].Values[idx].(env.Object))
 	}
 
-	sort.Slice(s.Rows, compareCol)
+	sort.SliceStable(s.Rows, compareCol)
 }
 
 func SortByColumnDesc(ps *env.ProgramState, s *env.Table, name string) {
@@ -3259,7 +3266,7 @@ func SortByColumnDesc(ps *env.ProgramState, s *env.Table, name string) {
 		return greaterThanNew(s.Rows[i].Values[idx].(env.Object), s.Rows[j].Values[idx].(env.Object))
 	}
 
-	sort.Slice(s.Rows, compareCol)
+	sort.SliceStable(s.Rows, compareCol)
 }
 
 func WhereEquals(ps *env.ProgramState, s *env.Table, name string, val env.Object) env.Object {
@@ -3921,7 +3928,20 @@ func groupByKey(parts []string) string {
 	return b.String()
 }
 
-func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[string][]string) env.Object {
+// mergeIntOnly records whether the aggregation column colAgg for groupKey has
+// seen only integer values so far, so sum/min/max can preserve integer type.
+func mergeIntOnly(intOnlyByGroup map[string]map[string]bool, groupKey, colAgg string, isInt bool) {
+	if intOnlyByGroup[groupKey] == nil {
+		intOnlyByGroup[groupKey] = make(map[string]bool)
+	}
+	if cur, ok := intOnlyByGroup[groupKey][colAgg]; !ok {
+		intOnlyByGroup[groupKey][colAgg] = isInt
+	} else {
+		intOnlyByGroup[groupKey][colAgg] = cur && isInt
+	}
+}
+
+func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[string][]string, aggColsOrder []string) env.Object {
 	// Validate that all grouping columns exist
 	for _, col := range cols {
 		if !slices.Contains(s.Cols, col) {
@@ -3933,6 +3953,11 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 	// Keep the original grouping values (not their stringified key parts) so
 	// the result table retains the source column types.
 	groupValues := make(map[string][]any)
+	// Order in which groups first appear, so result row order is deterministic.
+	groupKeysOrder := make([]string, 0)
+	// Track whether each group's numeric aggregation has seen only integers so
+	// far, so sum/min/max can preserve integer type (like the standalone `sum`).
+	intOnlyByGroup := make(map[string]map[string]bool)
 	// for avg counts
 	countByGroup := make(map[string]int)
 	// for concat results per group per agg column
@@ -3980,6 +4005,7 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 
 		if _, ok := groupValues[groupKey]; !ok {
 			groupValues[groupKey] = rowGroupValues
+			groupKeysOrder = append(groupKeysOrder, groupKey)
 		}
 		if _, ok := aggregatesByGroup[groupKey]; !ok {
 			aggregatesByGroup[groupKey] = make(map[string]float64)
@@ -4050,9 +4076,11 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 					return MakeError(ps, fmt.Sprintf("Couldn't retrieve value at row %d (%s)", i, err))
 				}
 				var val float64
+				var isInt bool
 				switch valObj := env.ToRyeValue(valObj).(type) {
 				case env.Integer:
 					val = float64(valObj.Value)
+					isInt = true
 				case env.Decimal:
 					val = valObj.Value
 				default:
@@ -4061,6 +4089,7 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 				switch fun {
 				case "sum":
 					groupAggregates[colAgg] += val
+					mergeIntOnly(intOnlyByGroup, groupKey, colAgg, isInt)
 				case "avg":
 					groupAggregates[colAgg] += val
 					countByGroup[groupKey]++
@@ -4068,10 +4097,12 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 					if min, ok := groupAggregates[colAgg]; !ok || val < min {
 						groupAggregates[colAgg] = val
 					}
+					mergeIntOnly(intOnlyByGroup, groupKey, colAgg, isInt)
 				case "max":
 					if max, ok := groupAggregates[colAgg]; !ok || val > max {
 						groupAggregates[colAgg] = val
 					}
+					mergeIntOnly(intOnlyByGroup, groupKey, colAgg, isInt)
 				default:
 					return MakeBuiltinError(ps, fmt.Sprintf("Unknown aggregation function: %s", fun), "group-by")
 				}
@@ -4079,17 +4110,15 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 		}
 	}
 
-	// Create result columns: grouping columns + aggregation columns
+	// Create result columns: grouping columns + aggregation columns, in the
+	// order the aggregations were specified.
 	newCols := make([]string, len(cols))
 	copy(newCols, cols)
-	for aggCol, funs := range aggregations {
-		for _, fun := range funs {
-			newCols = append(newCols, aggCol+"_"+strings.ReplaceAll(fun, "-", "_"))
-		}
-	}
+	newCols = append(newCols, aggColsOrder...)
 	newS := env.NewTable(newCols)
 
-	for groupKey, groupAggregates := range aggregatesByGroup {
+	for _, groupKey := range groupKeysOrder {
+		groupAggregates := aggregatesByGroup[groupKey]
 		newRow := make([]any, len(newCols))
 		// Use the original grouping values so their types are preserved.
 		copy(newRow, groupValues[groupKey])
@@ -4136,7 +4165,12 @@ func GroupBy(ps *env.ProgramState, s env.Table, cols []string, aggregations map[
 					newRow[len(cols)+i] = *env.NewBlock(*env.NewTSeries(nil))
 				}
 			} else {
-				newRow[len(cols)+i] = *env.NewDecimal(groupAggregates[colName])
+				// sum/min/max: preserve integer type when all source values were integers.
+				if intOnlyByGroup[groupKey][colName] {
+					newRow[len(cols)+i] = *env.NewInteger(int64(groupAggregates[colName]))
+				} else {
+					newRow[len(cols)+i] = *env.NewDecimal(groupAggregates[colName])
+				}
 			}
 		}
 		newS.AddRow(*env.NewTableRow(newRow, newS))

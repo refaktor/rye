@@ -9,6 +9,48 @@ import (
 	"github.com/refaktor/rye/util"
 )
 
+// evalPredicate runs a validation predicate (block, function, or builtin) against
+// a value and reports whether it evaluated to a truthy result. The first return
+// value is false when pred is not a supported predicate type; in that case no
+// evaluation happened and the caller should raise an argument error.
+func evalPredicate(ps *env.ProgramState, pred env.Object, value env.Object) (ok bool, truthy bool) {
+	switch p := pred.(type) {
+	case env.Block:
+		ser := ps.Ser
+		ps.Ser = p.Series
+		EvalBlockInj(ps, value, true)
+		if ps.ErrorFlag {
+			ps.Ser = ser
+			return true, false
+		}
+		ps.Ser = ser
+		return true, util.IsTruthy(ps.Res)
+	case env.Function:
+		var lc LoopCaller
+		lc.Call(p, ps, ps.Ctx, value)
+		if ps.ErrorFlag {
+			return true, false
+		}
+		return true, util.IsTruthy(ps.Res)
+	case env.Builtin:
+		res := DirectlyCallBuiltin(ps, p, value, nil)
+		ps.Res = res
+		if ps.ErrorFlag {
+			return true, false
+		}
+		return true, util.IsTruthy(res)
+	case env.CachedBuiltin:
+		res := DirectlyCallBuiltin(ps, p.Builtin, value, nil)
+		ps.Res = res
+		if ps.ErrorFlag {
+			return true, false
+		}
+		return true, util.IsTruthy(res)
+	default:
+		return false, false
+	}
+}
+
 // Error Creation Functions
 var ErrorCreationBuiltins = map[string]*env.Builtin{
 	//
@@ -699,28 +741,21 @@ var ErrorHandlingBuiltins = map[string]*env.Builtin{
 		Effect:        env.EffIO,
 		AcceptFailure: true,
 		Argsn:         3,
-		Doc:           "Injects a value into a validation block and returns the value if the block is truthy, otherwise creates an error.",
+		Doc:           "Injects a value into a validation block, function, or builtin and returns the value if the predicate is truthy, otherwise creates an error.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			switch bloc := arg1.(type) {
-			case env.Block:
-				ser := ps.Ser
-				ps.Ser = bloc.Series
-				EvalBlockInj(ps, arg0, true)
-				if ps.ErrorFlag {
-					ps.Ser = ser
-					return AsError(ps)
-				}
-				ps.Ser = ser
-				if util.IsTruthy(ps.Res) {
-					return arg0
-				} else {
-					ps.FailureFlag = true
-					return MakeRyeError(ps, arg2, nil)
-				}
-			default:
+			ok, truthy := evalPredicate(ps, arg1, arg0)
+			if !ok {
 				ps.FailureFlag = true
-				return MakeArgError(ps, 2, []env.Type{env.BlockType}, "ensure\\with")
+				return MakeArgError(ps, 2, []env.Type{env.BlockType, env.FunctionType, env.BuiltinType}, "ensure\\with")
 			}
+			if ps.ErrorFlag {
+				return AsError(ps)
+			}
+			if truthy {
+				return arg0
+			}
+			ps.FailureFlag = true
+			return MakeRyeError(ps, arg2, nil)
 		},
 	},
 
@@ -739,29 +774,22 @@ var ErrorHandlingBuiltins = map[string]*env.Builtin{
 		Argsn:         3,
 		Doc:           "Like ensure\\with but also sets the return flag to immediately exit the current function.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			switch bloc := arg1.(type) {
-			case env.Block:
-				ser := ps.Ser
-				ps.Ser = bloc.Series
-				EvalBlockInj(ps, arg0, true)
-				if ps.ErrorFlag {
-					ps.Ser = ser
-					ps.ReturnFlag = true
-					return AsError(ps)
-				}
-				ps.Ser = ser
-				if util.IsTruthy(ps.Res) {
-					return arg0
-				} else {
-					ps.FailureFlag = true
-					ps.ReturnFlag = true
-					return MakeRyeError(ps, arg2, nil)
-				}
-			default:
+			ok, truthy := evalPredicate(ps, arg1, arg0)
+			if !ok {
 				ps.FailureFlag = true
 				ps.ReturnFlag = true
-				return MakeArgError(ps, 2, []env.Type{env.BlockType}, "^ensure\\with")
+				return MakeArgError(ps, 2, []env.Type{env.BlockType, env.FunctionType, env.BuiltinType}, "^ensure\\with")
 			}
+			if ps.ErrorFlag {
+				ps.ReturnFlag = true
+				return AsError(ps)
+			}
+			if truthy {
+				return arg0
+			}
+			ps.FailureFlag = true
+			ps.ReturnFlag = true
+			return MakeRyeError(ps, arg2, nil)
 		},
 	},
 

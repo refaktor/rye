@@ -30,8 +30,13 @@ print ""
 ; inside map/filter; regression for cached Opword/Pipeword/Dotword continuation).
 ; sxml/main.rye covers the streaming XML dialect, projection commands, output
 ; frame attachment, event accessors, CDATA, and malformed XML errors.
+; bugfixes/main.rye covers regressions for the "post examples" bug report:
+; computed error messages in check/^check/ensure, sum on map-produced lists,
+; group-by integer aggregations, group-by/order-by determinism, gen-column error
+; names, and ensure\with accepting function/builtin predicates.
 test-folders: { 
 	"basics"
+	"bugfixes"
 	"parsing" 
 	"evaluator" 
 	"closures"

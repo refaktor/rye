@@ -6,6 +6,7 @@ package batteries
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -248,15 +249,20 @@ func DictToJSON(dict env.Dict) string {
 func DictToJSONWithIdxs(dict env.Dict, idxs *env.Idxs) string {
 	var bu strings.Builder
 	bu.WriteString("{")
-	i := 0
-	for key, val := range dict.Data {
+	// Sort keys so the JSON output is deterministic (Go map iteration order is
+	// random), matching the behaviour of Go's encoding/json.
+	keys := make([]string, 0, len(dict.Data))
+	for key := range dict.Data {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for i, key := range keys {
 		if i > 0 {
 			bu.WriteString(", ")
 		}
 		bu.WriteString(RyeToJSONWithIdxs(key, idxs))
 		bu.WriteString(": ")
-		bu.WriteString(RyeToJSONWithIdxs(val, idxs))
-		i = i + 1
+		bu.WriteString(RyeToJSONWithIdxs(dict.Data[key], idxs))
 	}
 	bu.WriteString("}")
 	return bu.String()
@@ -266,16 +272,22 @@ func DictToJSONWithIdxs(dict env.Dict, idxs *env.Idxs) string {
 func ContextToJSON(ctx *env.RyeCtx, idxs *env.Idxs) string {
 	var bu strings.Builder
 	bu.WriteString("{")
-	i := 0
-	for key, val := range ctx.GetState() {
+	// Sort keys so the JSON output is deterministic (Go map iteration order is
+	// random).
+	state := ctx.GetState()
+	keys := make([]int, 0, len(state))
+	for key := range state {
+		keys = append(keys, key)
+	}
+	sort.Ints(keys)
+	for i, key := range keys {
 		if i > 0 {
 			bu.WriteString(", ")
 		}
 		// Convert word index to string key
 		bu.WriteString(EscapeJson(idxs.GetWord(key)))
 		bu.WriteString(": ")
-		bu.WriteString(RyeToJSONWithIdxs(val, idxs))
-		i = i + 1
+		bu.WriteString(RyeToJSONWithIdxs(state[key], idxs))
 	}
 	bu.WriteString("}")
 	return bu.String()

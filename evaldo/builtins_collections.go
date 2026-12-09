@@ -21,6 +21,29 @@ import (
 // range eagerly allocates objects; reject unreasonable requests before allocation.
 const maxRangeElements = 1 << 24
 
+// listNumericElement normalizes a List element for numeric reductions. List.Data
+// can hold raw Go scalars (int64/float64) or env.Integer/env.Decimal objects
+// (value or pointer), depending on how the list was constructed (e.g. via map).
+// Returns the numeric value, whether it is an integer, and whether it was numeric.
+func listNumericElement(obj any) (value float64, isInt bool, ok bool) {
+	switch v := obj.(type) {
+	case int64:
+		return float64(v), true, true
+	case float64:
+		return v, false, true
+	case env.Integer:
+		return float64(v.Value), true, true
+	case *env.Integer:
+		return float64(v.Value), true, true
+	case env.Decimal:
+		return v.Value, false, true
+	case *env.Decimal:
+		return v.Value, false, true
+	default:
+		return 0, false, false
+	}
+}
+
 var builtins_collection = map[string]*env.Builtin{
 
 	//
@@ -240,19 +263,13 @@ var builtins_collection = map[string]*env.Builtin{
 				}
 				var isMaxInt bool
 				for i := 0; i < l; i++ {
-					switch val1 := data.Data[i].(type) {
-					case int64:
-						if float64(val1) > max {
-							max = float64(val1)
-							isMaxInt = true
-						}
-					case float64:
-						if val1 > max {
-							max = val1
-							isMaxInt = false
-						}
-					default:
+					val, isInt, ok := listNumericElement(data.Data[i])
+					if !ok {
 						return MakeBuiltinError(ps, "List type should be Integer or Decimal.", "max")
+					}
+					if val > max {
+						max = val
+						isMaxInt = isInt
 					}
 				}
 				if isMaxInt {
@@ -414,31 +431,13 @@ var builtins_collection = map[string]*env.Builtin{
 				var isMinInt bool
 				min := math.MaxFloat64
 				for i := 0; i < l; i++ {
-					switch val1 := data.Data[i].(type) {
-					case int64:
-						if float64(val1) < min {
-							min = float64(val1)
-							isMinInt = true
-						}
-					case float64:
-						if val1 < min {
-							min = val1
-							isMinInt = false
-						}
-					case env.Integer: // TODO -- think about what values really List should hold and when / how it should be used
-						if float64(val1.Value) < min {
-							min = float64(val1.Value)
-							isMinInt = true
-						}
-					case *env.Integer: // TODO -- think about what values really List should hold and when / how it should be used
-						if float64(val1.Value) < min {
-							min = float64(val1.Value)
-							isMinInt = true
-						}
-					default:
-						// fmt.Println(data.Data[i])
-						// fmt.Printf("t1: %T\n", data.Data[i])
+					val, isInt, ok := listNumericElement(data.Data[i])
+					if !ok {
 						return MakeBuiltinError(ps, "List type should be Integer or Decimal.", "min")
+					}
+					if val < min {
+						min = val
+						isMinInt = isInt
 					}
 				}
 				if isMinInt {
@@ -607,15 +606,11 @@ var builtins_collection = map[string]*env.Builtin{
 					return MakeBuiltinError(ps, "List is empty.", "avg")
 				}
 				for i := 0; i < l; i++ {
-					obj := block.Data[i]
-					switch val1 := obj.(type) {
-					case int64:
-						sum += float64(val1)
-					case float64:
-						sum += val1
-					default:
+					val, _, ok := listNumericElement(block.Data[i])
+					if !ok {
 						return MakeBuiltinError(ps, "List type should be Integer or Decimal.", "avg")
 					}
+					sum += val
 				}
 				return *env.NewDecimal(sum / float64(l))
 			case env.Vector:
@@ -774,15 +769,13 @@ var builtins_collection = map[string]*env.Builtin{
 				l := len(block.Data)
 				onlyInts := true
 				for i := 0; i < l; i++ {
-					obj := block.Data[i]
-					switch val1 := obj.(type) {
-					case int64:
-						sum += float64(val1)
-					case float64:
-						sum += val1
-						onlyInts = false
-					default:
+					val, isInt, ok := listNumericElement(block.Data[i])
+					if !ok {
 						return MakeBuiltinError(ps, "List type should be Integer or Decimal.", "sum")
+					}
+					sum += val
+					if !isInt {
+						onlyInts = false
 					}
 				}
 				if onlyInts {
@@ -951,20 +944,13 @@ var builtins_collection = map[string]*env.Builtin{
 				l := len(block.Data)
 				onlyInts := true
 				for i := 0; i < l; i++ {
-					obj := block.Data[i]
-					switch val1 := obj.(type) {
-					case int64:
-						sum *= float64(val1)
-					case float64:
-						sum *= val1
-						onlyInts = false
-					case env.Integer:
-						sum *= float64(val1.Value)
-					case env.Decimal:
-						sum *= val1.Value
-						onlyInts = false
-					default:
+					val, isInt, ok := listNumericElement(block.Data[i])
+					if !ok {
 						return MakeBuiltinError(ps, "List type should be Integer or Decimal.", "mul")
+					}
+					sum *= val
+					if !isInt {
+						onlyInts = false
 					}
 				}
 				if onlyInts {
@@ -1790,9 +1776,16 @@ var builtins_collection = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch dict := arg0.(type) {
 			case env.Dict:
-				newl := make([]any, 0)
-				for _, v := range dict.Data {
-					newl = append(newl, v)
+				// Iterate keys in sorted order so the values order is deterministic
+				// (Go map iteration order is random).
+				keys := make([]string, 0, len(dict.Data))
+				for k := range dict.Data {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				newl := make([]any, 0, len(keys))
+				for _, k := range keys {
+					newl = append(newl, dict.Data[k])
 				}
 				return *env.NewList(newl)
 			default:
@@ -2852,11 +2845,16 @@ var builtins_collection = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch s1 := arg0.(type) {
 			case env.Dict:
-				keys := make([]env.Object, len(s1.Data))
-				i := 0
+				// Sort keys so the result order is deterministic (Go map iteration
+				// order is random).
+				keyStrs := make([]string, 0, len(s1.Data))
 				for k := range s1.Data {
+					keyStrs = append(keyStrs, k)
+				}
+				sort.Strings(keyStrs)
+				keys := make([]env.Object, len(keyStrs))
+				for i, k := range keyStrs {
 					keys[i] = *env.NewString(k)
-					i++
 				}
 				return *env.NewBlock(*env.NewTSeries(keys))
 			case env.Table:
