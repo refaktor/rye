@@ -302,7 +302,7 @@ var builtins_boolean = map[string]*env.Builtin{
 	"any\\with": {
 		Effect: env.EffIO,
 		Argsn:  2,
-		Doc:    "Evaluates expressions in a block with the provided value injected, returning the first truthy result or the last result if none are truthy. Commas between expressions are supported.",
+		Doc:    "Evaluates expressions in a block with the provided value injected, returning the first truthy result or the last result if none are truthy. Commas between expressions are supported. A single function or builtin is called once and its result returned.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch bloc := arg1.(type) {
 			case env.Block:
@@ -333,8 +333,11 @@ var builtins_boolean = map[string]*env.Builtin{
 					return lastResult
 				}
 				return arg0
+			case env.Function, env.Builtin, env.CachedBuiltin:
+				// A single callable is invoked once and its result returned.
+				return callCallable1(ps, arg1, arg0, nil)
 			default:
-				return MakeArgError(ps, 2, []env.Type{env.BlockType}, "any\\with")
+				return MakeArgError(ps, 2, []env.Type{env.BlockType, env.FunctionType, env.BuiltinType}, "any\\with")
 			}
 		},
 	},

@@ -80,66 +80,40 @@ var builtins_conditionals = map[string]*env.Builtin{
 	// equal  { 10 .when { > 5 } { + 3 } } 13
 	// equal  { 10 .when { < 5 } { + 3 } } 10
 	// Args:
-	// * value: Value to inject into both condition and action blocks
-	// * condition: Block that evaluates to a truthy/falsy value with the injected value
-	// * action: Block to execute if condition is truthy, with the injected value
+	// * value: Value to inject into both condition and action callables
+	// * condition: Block, function, or builtin that evaluates to a truthy/falsy value with the injected value
+	// * action: Block, function, or builtin to execute if condition is truthy, with the injected value
 	// Returns:
-	// * the value of the evaluated action block if condition is truthy or the original injected value if condition is falsy
+	// * the value of the evaluated action if condition is truthy or the original injected value if condition is falsy
 	"when": { // **
 		Effect: env.EffIO,
 		Argsn:  3,
-		Doc:    "Conditionally executes an action block if a condition block evaluates to true, injecting the same value into both blocks and returning the value of the action block if the condition is truthy or the original value otherwise.",
+		Doc:    "Conditionally executes an action (block, function, or builtin) if a condition predicate (block, function, or builtin) is truthy, injecting the same value into both and returning the action's result if the condition is truthy or the original value otherwise.",
 		Pure:   true,
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			// function accepts 3 args: arg0 is the value to inject, arg1 is the condition block, arg2 is the action block
+			// arg0 is the value to inject, arg1 the condition predicate, arg2 the action.
 
-			// Check if the second argument is a block (condition block)
-			switch condBlock := arg1.(type) {
-			case env.Block:
-				// Check if the third argument is a block (action block)
-				switch actionBlock := arg2.(type) {
-				case env.Block:
-					// Store current series
-					ser := ps.Ser
-
-					// Set series to condition block and evaluate it with the value injected
-					ps.Ser = condBlock.Series
-					EvalBlockInj(ps, arg0, true)
-					MaybeDisplayFailureOrError(ps, ps.Idx, "when")
-					if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-						ps.Ser = ser
-						return ps.Res
-					}
-
-					// Check if the result is truthy
-					if util.IsTruthy(ps.Res) {
-						// Set series to action block and evaluate it with the value injected
-						ps.Ser = actionBlock.Series
-						EvalBlockInj(ps, arg0, true)
-						MaybeDisplayFailureOrError(ps, ps.Idx, "when")
-						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-							ps.Ser = ser
-							return ps.Res
-						}
-					} else {
-						ps.Res = arg0
-					}
-
-					// Restore original series
-					ps.Ser = ser
-
-					// Return the original value regardless of the evaluation result
-					return ps.Res
-				default:
-					// If the third argument is not a block, return an error
-					ps.FailureFlag = true
-					return MakeArgError(ps, 3, []env.Type{env.BlockType}, "when")
-				}
-			default:
-				// If the second argument is not a block, return an error
+			// Evaluate the condition predicate (block, function, or builtin).
+			ok, truthy := evalPredicate(ps, arg1, arg0)
+			if !ok {
 				ps.FailureFlag = true
-				return MakeArgError(ps, 2, []env.Type{env.BlockType}, "when")
+				return MakeArgError(ps, 2, []env.Type{env.BlockType, env.FunctionType, env.BuiltinType}, "when")
 			}
+			if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
+				return ps.Res
+			}
+			if !truthy {
+				return arg0
+			}
+
+			// Validate and run the action callable (block, function, or builtin).
+			switch arg2.(type) {
+			case env.Block, env.Function, env.Builtin, env.CachedBuiltin:
+			default:
+				ps.FailureFlag = true
+				return MakeArgError(ps, 3, []env.Type{env.BlockType, env.FunctionType, env.BuiltinType}, "when")
+			}
+			return callCallable1(ps, arg2, arg0, nil)
 		},
 	},
 
@@ -155,59 +129,37 @@ var builtins_conditionals = map[string]*env.Builtin{
 	"^when": { // **
 		Effect: env.EffIO,
 		Argsn:  3,
-		Doc:    "Conditionally executes an action block if a condition block evaluates to true, injecting the same value into both blocks and returning the value of the action block if the condition is truthy or the original value otherwise.",
+		Doc:    "Like when but also sets the return flag after the action executes, so the result immediately exits the current function.",
 		Pure:   true,
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			// function accepts 3 args: arg0 is the value to inject, arg1 is the condition block, arg2 is the action block
+			// arg0 is the value to inject, arg1 the condition predicate, arg2 the action.
 
-			// Check if the second argument is a block (condition block)
-			switch condBlock := arg1.(type) {
-			case env.Block:
-				// Check if the third argument is a block (action block)
-				switch actionBlock := arg2.(type) {
-				case env.Block:
-					// Store current series
-					ser := ps.Ser
-
-					// Set series to condition block and evaluate it with the value injected
-					ps.Ser = condBlock.Series
-					EvalBlockInj(ps, arg0, true)
-					MaybeDisplayFailureOrError(ps, ps.Idx, "when")
-					if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-						ps.Ser = ser
-						return ps.Res
-					}
-
-					// Check if the result is truthy
-					if util.IsTruthy(ps.Res) {
-						// Set series to action block and evaluate it with the value injected
-						ps.Ser = actionBlock.Series
-						EvalBlockInj(ps, arg0, true)
-						MaybeDisplayFailureOrError(ps, ps.Idx, "when")
-						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
-							ps.Ser = ser
-							return ps.Res
-						}
-						ps.ReturnFlag = true
-					} else {
-						ps.Res = arg0
-					}
-
-					// Restore original series
-					ps.Ser = ser
-
-					// Return the original value regardless of the evaluation result
-					return ps.Res
-				default:
-					// If the third argument is not a block, return an error
-					ps.FailureFlag = true
-					return MakeArgError(ps, 3, []env.Type{env.BlockType}, "when")
-				}
-			default:
-				// If the second argument is not a block, return an error
+			// Evaluate the condition predicate (block, function, or builtin).
+			ok, truthy := evalPredicate(ps, arg1, arg0)
+			if !ok {
 				ps.FailureFlag = true
-				return MakeArgError(ps, 2, []env.Type{env.BlockType}, "when")
+				return MakeArgError(ps, 2, []env.Type{env.BlockType, env.FunctionType, env.BuiltinType}, "^when")
 			}
+			if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
+				return ps.Res
+			}
+			if !truthy {
+				return arg0
+			}
+
+			// Validate and run the action callable (block, function, or builtin).
+			switch arg2.(type) {
+			case env.Block, env.Function, env.Builtin, env.CachedBuiltin:
+			default:
+				ps.FailureFlag = true
+				return MakeArgError(ps, 3, []env.Type{env.BlockType, env.FunctionType, env.BuiltinType}, "^when")
+			}
+			res := callCallable1(ps, arg2, arg0, nil)
+			if ps.ErrorFlag || ps.FailureFlag {
+				return res
+			}
+			ps.ReturnFlag = true
+			return res
 		},
 	},
 
