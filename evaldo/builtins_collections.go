@@ -1814,17 +1814,17 @@ var builtins_collection = map[string]*env.Builtin{
 			case env.Block:
 				copied := make([]env.Object, len(block.Series.S))
 				copy(copied, block.Series.S)
-				sort.Sort(RyeBlockSort(copied))
+				sort.Stable(RyeBlockSort(copied))
 				return *env.NewBlock(*env.NewTSeries(copied))
 			case env.List:
 				copied := make([]any, len(block.Data))
 				copy(copied, block.Data)
-				sort.Sort(RyeListSort(copied))
+				sort.Stable(RyeListSort(copied))
 				return *env.NewList(copied)
 			case env.String:
 				copied := []rune(block.Value)
 				// copy(copied, block.Data)
-				sort.Sort(RyeStringSort(copied))
+				sort.Stable(RyeStringSort(copied))
 				return *env.NewString(string(copied))
 			default:
 				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType}, "sort", arg0)
@@ -1848,11 +1848,11 @@ var builtins_collection = map[string]*env.Builtin{
 			switch block := arg0.(type) {
 			case *env.Block:
 				ss := block.Series.S
-				sort.Sort(RyeBlockSort(ss))
+				sort.Stable(RyeBlockSort(ss))
 				return *env.NewBlock(*env.NewTSeries(ss))
 			case *env.List:
 				ss := block.Data
-				sort.Sort(RyeListSort(ss))
+				sort.Stable(RyeListSort(ss))
 				return *env.NewList(ss)
 			default:
 				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType}, "sort!", arg0) // TODO make it report ref
@@ -1900,7 +1900,7 @@ var builtins_collection = map[string]*env.Builtin{
 					sorter := RyeBlockCustomSort{copied, fn, ps}
 
 					// Perform the sort with error handling
-					sort.Sort(sorter)
+					sort.Stable(sorter)
 
 					// Check if any errors occurred during sorting
 					if ps.ErrorFlag || ps.FailureFlag {
@@ -1934,7 +1934,7 @@ var builtins_collection = map[string]*env.Builtin{
 					sorter := RyeListCustomSort{copied, fn, ps}
 
 					// Perform the sort with error handling
-					sort.Sort(sorter)
+					sort.Stable(sorter)
 
 					// Check if any errors occurred during sorting
 					if ps.ErrorFlag || ps.FailureFlag {
@@ -2215,7 +2215,7 @@ var builtins_collection = map[string]*env.Builtin{
 				for left, right := 0, len(a)-1; left < right; left, right = left+1, right-1 {
 					a[left], a[right] = a[right], a[left]
 				}
-				// sort.Sort(RyeBlockSort(ss))
+				// sort.Stable(RyeBlockSort(ss))
 				return *env.NewBlock(*env.NewTSeries(a))
 			case env.String:
 				s := block.Value
@@ -2266,7 +2266,7 @@ var builtins_collection = map[string]*env.Builtin{
 				for left, right := 0, len(a)-1; left < right; left, right = left+1, right-1 {
 					a[left], a[right] = a[right], a[left]
 				}
-				// sort.Sort(RyeBlockSort(ss))
+				// sort.Stable(RyeBlockSort(ss))
 				return *env.NewBlock(*env.NewTSeries(a))
 			case *env.List:
 				// Create slice of env.Object
