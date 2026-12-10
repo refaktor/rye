@@ -2021,7 +2021,7 @@ var builtins_collection = map[string]*env.Builtin{
 
 					return *env.NewBlock(*env.NewTSeries(result))
 				default:
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "sort\\by\\key")
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "sort\\by\\key")
 				}
 			case env.List:
 				switch keyFn := arg1.(type) {
@@ -2076,7 +2076,7 @@ var builtins_collection = map[string]*env.Builtin{
 
 					return *env.NewList(result)
 				default:
-					return MakeArgError(ps, 2, []env.Type{env.BlockType}, "sort\\by\\key")
+					return MakeArgError(ps, 2, []env.Type{env.BlockType, env.BuiltinType, env.FunctionType}, "sort\\by\\key")
 				}
 			default:
 				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType}, "sort\\by\\key", arg0)

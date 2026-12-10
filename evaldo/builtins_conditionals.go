@@ -118,14 +118,14 @@ var builtins_conditionals = map[string]*env.Builtin{
 	},
 
 	// Tests:
-	// equal  { 10 .when { > 5 } { + 3 } } 13
-	// equal  { 10 .when { < 5 } { + 3 } } 10
+	// equal  { 10 .^when { > 5 } { + 3 } } 13
+	// equal  { 10 .^when { < 5 } { + 3 } } 10
 	// Args:
-	// * value: Value to inject into both condition and action blocks
-	// * condition: Block that evaluates to a truthy/falsy value with the injected value
-	// * action: Block to execute if condition is truthy, with the injected value
+	// * value: Value to inject into both condition and action callables
+	// * condition: Block, function, or builtin that evaluates to a truthy/falsy value with the injected value
+	// * action: Block, function, or builtin to execute if condition is truthy, with the injected value
 	// Returns:
-	// * the value of the evaluated action block if condition is truthy or the original injected value if condition is falsy
+	// * the value of the evaluated action if condition is truthy or the original injected value if condition is falsy
 	"^when": { // **
 		Effect: env.EffIO,
 		Argsn:  3,

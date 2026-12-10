@@ -295,8 +295,8 @@ var builtins_boolean = map[string]*env.Builtin{
 	// equal { any\with "abc" { .length? , .string } } 3
 	// error { any\with 5 "not-a-block" }
 	// Args:
-	// * value: Value to be used as input to each expression in the block
-	// * block: Block of expressions to evaluate with the provided value injected
+	// * value: Value to be used as input to each expression in the block (or single callable)
+	// * predicate: Block of expressions, or a function/builtin, to evaluate with the provided value injected
 	// Returns:
 	// * the first truthy result of applying an expression to the value, or the last result if none are truthy
 	"any\\with": {
