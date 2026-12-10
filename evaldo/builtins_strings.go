@@ -947,19 +947,32 @@ var builtins_string = map[string]*env.Builtin{
 						str.WriteString(it)
 					case env.String:
 						str.WriteString(it.Value)
+					case *env.String:
+						str.WriteString(it.Value)
 					case int:
 						str.WriteString(strconv.Itoa(it))
+					case int64:
+						str.WriteString(strconv.FormatInt(it, 10))
 					case env.Integer:
-						str.WriteString(strconv.Itoa(int(it.Value)))
+						str.WriteString(strconv.FormatInt(it.Value, 10))
+					case *env.Integer:
+						str.WriteString(strconv.FormatInt(it.Value, 10))
+					case float64:
+						str.WriteString(strconv.FormatFloat(it, 'f', 6, 64))
 					case env.Decimal:
+						str.WriteString(it.Print(*ps.Idx))
+					case *env.Decimal:
 						str.WriteString(it.Print(*ps.Idx))
 					case env.Uri:
 						if i == 0 {
 							firstUri = &it
-							str.WriteString(it.GetPath())
-						} else {
-							str.WriteString(it.GetPath())
 						}
+						str.WriteString(it.GetPath())
+					case *env.Uri:
+						if i == 0 {
+							firstUri = it
+						}
+						str.WriteString(it.GetPath())
 					default:
 						return MakeBuiltinError(ps, "List data should be integer, decimal, string or uri.", "join")
 					}

@@ -9185,11 +9185,11 @@ section "Miscellaneous" "Ordering, indexing, joining, and type inference for tab
 		equal {
 		table { "name" "val" } { "a" 1 "b" 6 "a" 5 "b" 10 "a" 7 }
 		|group-by 'name { 'name count 'val sum } |column? "val_sum" |sort
-		} { 13.0 16.0 }
+		} { 13 16 }
 		equal {
 		table { "name" "val" } { "a" 1 "b" 6 "a" 5 "b" 10 "a" 7 }
 		|group-by 'name { 'name count 'val min } |column? "val_min" |sort
-		} { 1.0 6.0 }
+		} { 1 6 }
 		equal {
 		table { "name" "val" } { "a" 1 "b" 6 "a" 5 "b" 10 "a" 12 }
 		|group-by 'name { 'name count 'val avg } |column? "val_avg" |sort

@@ -2085,6 +2085,17 @@ func CallBuiltin_CollectArgs(bi env.Builtin, ps *env.ProgramState, arg0_ env.Obj
 		arg0 = ps.Res
 	}
 
+	// For builtins that accept failures (check, ^check, ensure, fix, ...), a
+	// pending failure is still flagged while the remaining arguments are
+	// collected. Temporarily clear it so a computed error message (e.g.
+	// `( "a" ++ "b" )`) evaluates cleanly instead of being truncated when the
+	// pending failure escalates nested opwords. Restored before calling Fn.
+	var restoreFailureFlag bool
+	if bi.AcceptFailure && ps.FailureFlag {
+		restoreFailureFlag = true
+		ps.FailureFlag = false
+	}
+
 	if arg0_ != nil && pipeSecond {
 		arg1 = arg0_
 	} else if bi.Argsn > 1 {
@@ -2156,6 +2167,12 @@ func CallBuiltin_CollectArgs(bi env.Builtin, ps *env.ProgramState, arg0_ env.Obj
 		}
 		ps.Res = bi.Fn(ps, args...)
 	*/
+	// Restore the pending failure flag before invoking the builtin so its Fn
+	// can still detect that arg0 was a failure.
+	if restoreFailureFlag {
+		ps.FailureFlag = true
+	}
+
 	ps.Res = bi.Fn(ps, arg0, arg1, arg2, arg3, arg4)
 	if ps.Res == nil {
 		ps.Res = env.NewError4(0, "Builtin returned a invalid value (nil)", nil, nil)
@@ -2416,19 +2433,19 @@ func truncatedDump(obj env.Object, genv *env.Idxs, maxLen int) string {
 			return obj.Dump(*genv)
 		}
 
-		// Block with more items - show first token and gray ellipsis
+		// Block with more items - show first and last tokens with gray ellipsis.
 		var bu strings.Builder
-		// Determine block opener based on mode
+		// Determine block opener based on mode (must match Block.Dump).
 		switch block.Mode {
 		case 1:
-			bu.WriteString("( ")
+			bu.WriteString("[ ")
 		case 2:
-			bu.WriteString("< ")
+			bu.WriteString("( ")
 		default:
 			bu.WriteString("{ ")
 		}
 
-		// First token only
+		// First token
 		if len(series) > 0 && series[0] != nil {
 			bu.WriteString(truncatedDump(series[0], genv, 20))
 			bu.WriteString(" ")
@@ -2437,12 +2454,18 @@ func truncatedDump(obj env.Object, genv *env.Idxs, maxLen int) string {
 		// Gray ellipsis
 		bu.WriteString("\x1b[90m...\x1b[0m\x1b[37m ")
 
+		// Last token (skip if it's the same as the first)
+		if last := series[len(series)-1]; last != nil && len(series) > 1 {
+			bu.WriteString(truncatedDump(last, genv, 20))
+			bu.WriteString(" ")
+		}
+
 		// Close bracket
 		switch block.Mode {
 		case 1:
-			bu.WriteString(")")
+			bu.WriteString("]")
 		case 2:
-			bu.WriteString(">")
+			bu.WriteString(")")
 		default:
 			bu.WriteString("}")
 		}

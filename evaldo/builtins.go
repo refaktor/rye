@@ -753,6 +753,8 @@ func callCallable1(ps *env.ProgramState, callable env.Object, value env.Object, 
 		return ps.Res
 	case env.Builtin:
 		return DirectlyCallBuiltin(ps, fn, value, nil)
+	case env.CachedBuiltin:
+		return DirectlyCallBuiltin(ps, fn.Builtin, value, nil)
 	case env.Function:
 		if lc != nil {
 			lc.Call(fn, ps, ps.Ctx, value)

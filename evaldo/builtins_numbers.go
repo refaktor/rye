@@ -316,7 +316,7 @@ var builtins_numbers = map[string]*env.Builtin{
 					return *env.NewBoolean(false)
 				}
 			default:
-				return MakeArgError(ps, 1, []env.Type{env.IntegerType}, "odd")
+				return MakeArgError(ps, 1, []env.Type{env.IntegerType}, "is-odd")
 			}
 		},
 	},
@@ -343,7 +343,7 @@ var builtins_numbers = map[string]*env.Builtin{
 					return *env.NewBoolean(false)
 				}
 			default:
-				return MakeArgError(ps, 1, []env.Type{env.IntegerType}, "even")
+				return MakeArgError(ps, 1, []env.Type{env.IntegerType}, "is-even")
 			}
 		},
 	},
