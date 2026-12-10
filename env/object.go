@@ -2895,7 +2895,7 @@ func RyeToRaw(res Object, idx *Idxs) any { // TODO -- MOVE TO UTIL ... provide r
 	case Uri: // Open question: what should list do with values that don't have raw equivalents
 		return idx.GetWord(v.Scheme.Index) + v.Path
 	default:
-		return "not handeled 2"
+		return "not handled 2"
 		// TODO-FIXME
 	}
 }

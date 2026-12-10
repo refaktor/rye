@@ -68,7 +68,7 @@ func modifyBunchWord(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, add
 		}
 		if !ctx.IsVariable(index) {
 			ps.FailureFlag = true
-			return env.NewError("cannot modify constant '" + ps.Idx.GetWord(index) + "', use 'var' or mod-word for a variable'")
+			return env.NewError("cannot modify constant '" + ps.Idx.GetWord(index) + "', use 'var' or mod-word for a variable")
 		}
 		switch bunch := val.(type) {
 		case env.Bunch:

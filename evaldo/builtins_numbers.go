@@ -491,7 +491,7 @@ var builtins_numbers = map[string]*env.Builtin{
 
 						if ok := ctx.Mod(arg.Index, ret); !ok {
 							ps.FailureFlag = true
-							return env.NewError("cannot modify constant '" + ps.Idx.GetWord(arg.Index) + "'', use 'var' or mod-word for a variable'")
+							return env.NewError("cannot modify constant '" + ps.Idx.GetWord(arg.Index) + "', use 'var' or mod-word for a variable")
 						}
 
 						return ret
@@ -533,7 +533,7 @@ var builtins_numbers = map[string]*env.Builtin{
 
 						if ok := ctx.Mod(arg.Index, ret); !ok {
 							ps.FailureFlag = true
-							return env.NewError("cannot modify constant '" + ps.Idx.GetWord(arg.Index) + "'', use 'var' or mod-word for a variable'")
+							return env.NewError("cannot modify constant '" + ps.Idx.GetWord(arg.Index) + "', use 'var' or mod-word for a variable")
 						}
 
 						return ret

@@ -613,7 +613,7 @@ var builtins_iteration = map[string]*env.Builtin{
 					for i := 0; i < block.Length(); i++ {
 						EvalBlockInj(ps, block.Get(i), true)
 						MaybeDisplayFailureOrError(ps, ps.Idx, "for")
-						// FIX 1025: we must also check for failure flag in loop, if failure happened we can't just loop further if it's not handeled
+						// FIX 1025: we must also check for failure flag in loop, if failure happened we can't just loop further if it's not handled
 						// QUEST: Should we return failure with ability to fix or should we just escalate, probably not, so we can fix outside of the loop
 						if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
 							ps.Ser = ser
