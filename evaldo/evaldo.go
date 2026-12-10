@@ -2543,7 +2543,7 @@ func MaybeDisplayFailureOrError(es *env.ProgramState, genv *env.Idxs, tag string
 // - 1 / 0 starts as a failure
 // - if evaluator is to continue, use this value, or otherwise: elevate to Erorr (show and stop eval)
 // - if evaluator is at the end of script. elevation to Err also (show and stop)
-// - if inside a function and the failure is to be retuned - return, but on accept must be handeled or Err
+// - if inside a function and the failure is to be retuned - return, but on accept must be handled or Err
 // - if failure at the end of the line of console, show failure, but give chance to handle it in next line
 
 // Whenre does evaluation happen

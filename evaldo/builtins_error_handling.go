@@ -109,6 +109,9 @@ var ErrorCreationBuiltins = map[string]*env.Builtin{
 			case *env.Error:
 				ps.FailureFlag = true
 				return MakeRyeError(ps, arg1, er)
+			case env.Error:
+				ps.FailureFlag = true
+				return MakeRyeError(ps, arg1, &er)
 			default:
 				return MakeArgError(ps, 1, []env.Type{env.ErrorType}, "refail")
 			}
@@ -180,8 +183,10 @@ var ErrorCreationBuiltins = map[string]*env.Builtin{
 			switch er := arg1.(type) {
 			case *env.Error:
 				return MakeRyeError(ps, arg0, er)
+			case env.Error:
+				return MakeRyeError(ps, arg0, &er)
 			default:
-				return MakeArgError(ps, 2, []env.Type{env.ErrorType}, "wrap\\failure")
+				return MakeArgError(ps, 2, []env.Type{env.ErrorType}, "failure\\wrap")
 			}
 		},
 	},

@@ -586,7 +586,7 @@ func (e *RyeCtx) Get2(word int) (Object, bool, Context) {
 
 func (e *RyeCtx) Set(word int, val Object) Object {
 	if _, exists := e.state[word]; exists {
-		return *NewError("Can't set already set word, try using modword! FIXME !")
+		return *NewError("Can't set already set word, try using modword!")
 	} else {
 		e.state[word] = val
 		delete(e.varFlags, word)

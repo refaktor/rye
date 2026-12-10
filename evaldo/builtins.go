@@ -415,7 +415,7 @@ func getFrom(ps *env.ProgramState, data any, key any, posMode bool) env.Object {
 				return env.NewError(fmt.Sprintf("Key '%s' not found in dict", s2.Value))
 			default:
 				ps.FailureFlag = true
-				return env.NewError("Unhandeled value, type: " + reflect.TypeOf(v1).String())
+				return env.NewError("Unhandled value, type: " + reflect.TypeOf(v1).String())
 			}
 		default:
 			return makeError(ps, fmt.Sprintf("Dict requires string key, but got %s", getKeyDesc(key)))
@@ -454,7 +454,7 @@ func getFrom(ps *env.ProgramState, data any, key any, posMode bool) env.Object {
 				return env.NewError(fmt.Sprintf("Key '%s' not found in dict", s2.Value))
 			default:
 				ps.FailureFlag = true
-				return env.NewError("Unhandeled value, type: " + reflect.TypeOf(v1).String())
+				return env.NewError("Unhandled value, type: " + reflect.TypeOf(v1).String())
 			}
 		default:
 			return makeError(ps, fmt.Sprintf("Dict requires string key, but got %s", getKeyDesc(key)))
@@ -1871,8 +1871,7 @@ var builtins = map[string]*env.Builtin{
 				//ps = env.AddToProgramState(ps, block.Series, genv)
 				return block
 			default:
-				ps.FailureFlag = true
-				return env.NewError("Must be string or file TODO")
+				return MakeArgError(ps, 1, []env.Type{env.StringType}, "load\\sig")
 			}
 		},
 	},
