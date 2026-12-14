@@ -606,7 +606,7 @@ func isCursorAtBottom() bool { // TODO --- doesn't seem to work and probably don
 	return true || os.Getenv("TERM_LINES") != "" && os.Getenv("TERM_LINES") == os.Getenv("TERM_ROW")
 }
 
-func DoRyeRepl(es *env.ProgramState, dialect string, showResults bool, localHist bool, histFile string) { // here because of some odd options we were experimentally adding
+func DoRyeRepl(es *env.ProgramState, dialect string, showResults bool, localHist bool, histFile string, initial ...env.Object) { // here because of some odd options we were experimentally adding
 	// Configure log to not include date/time prefix for cleaner output
 	log.SetFlags(0)
 
@@ -676,6 +676,9 @@ func DoRyeRepl(es *env.ProgramState, dialect string, showResults bool, localHist
 		showResults:   showResults,
 		stack:         env.NewEyrStack(),
 		captureStdout: false,
+	}
+	if len(initial) > 0 {
+		r.prevResult = initial[0]
 	}
 	ml := term.NewMicroLiner(c, r.recieveMessage, r.recieveLine)
 	r.ml = ml

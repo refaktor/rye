@@ -21,6 +21,39 @@ import (
 // range eagerly allocates objects; reject unreasonable requests before allocation.
 const maxRangeElements = 1 << 24
 
+func tableFromRows(t env.Table, rows []env.TableRow) env.Table {
+	nspr := env.NewTable(t.Cols)
+	nspr.Kind = t.Kind
+	nspr.Rows = make([]env.TableRow, len(rows))
+	copy(nspr.Rows, rows)
+	for i := range nspr.Rows {
+		nspr.Rows[i].Uplink = nspr
+	}
+	return *nspr
+}
+
+func reverseTableRows(t env.Table) env.Table {
+	rows := make([]env.TableRow, len(t.Rows))
+	for i := range t.Rows {
+		rows[i] = t.Rows[len(t.Rows)-1-i]
+	}
+	return tableFromRows(t, rows)
+}
+
+func shuffleTableRows(t env.Table) (env.Table, error) {
+	rows := make([]env.TableRow, len(t.Rows))
+	copy(rows, t.Rows)
+	for i := len(rows) - 1; i > 0; i-- {
+		jBig, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			return env.Table{}, err
+		}
+		j := int(jBig.Int64())
+		rows[i], rows[j] = rows[j], rows[i]
+	}
+	return tableFromRows(t, rows), nil
+}
+
 // listNumericElement normalizes a List element for numeric reductions. List.Data
 // can hold raw Go scalars (int64/float64) or env.Integer/env.Decimal objects
 // (value or pointer), depending on how the list was constructed (e.g. via map).
@@ -82,14 +115,16 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { randomize list { 1 2 3 } |type? } 'list
 	// equal { randomize list { 1 2 3 } |length? } 3
 	// equal { randomize list { 1 2 3 } |sort } list { 1 2 3 }
+	// equal { randomize table { 'a } { 1 2 3 } |type? } 'table
+	// equal { randomize table { 'a } { 1 2 3 } |length? } 3
 	// Args:
-	// * collection: Block or list of values to randomize
+	// * collection: Block, list or table of values to randomize
 	// Returns:
-	// * a new block or list with the same values in a randomized order
+	// * a new collection with the same values/rows in a randomized order
 	"randomize": {
 		Effect: env.EffInput,
 		Argsn:  1,
-		Doc:    "Returns a new block or list with the same values as the input but in a randomized (shuffled) order.",
+		Doc:    "Returns a new block, list or table with the same values as the input but in a randomized (shuffled) order.",
 		Pure:   false,
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch arg := arg0.(type) {
@@ -121,8 +156,20 @@ var builtins_collection = map[string]*env.Builtin{
 					newl[i], newl[j] = newl[j], newl[i]
 				}
 				return *env.NewList(newl)
+			case env.Table:
+				shuffled, err := shuffleTableRows(arg)
+				if err != nil {
+					return MakeBuiltinError(ps, err.Error(), "randomize")
+				}
+				return shuffled
+			case *env.Table:
+				shuffled, err := shuffleTableRows(*arg)
+				if err != nil {
+					return MakeBuiltinError(ps, err.Error(), "randomize")
+				}
+				return &shuffled
 			default:
-				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType}, "randomize")
+				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType, env.TableType}, "randomize")
 			}
 		},
 	},
@@ -1047,10 +1094,12 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { rest { 1 } } { }
 	// equal { rest vector { 1.0 2.0 3.0 } |first } 2.0
 	// equal { rest matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |rows? } 2
+	// equal { rest table { 'a 'b } { 1 2 3 4 } } table { 'a 'b } { 3 4 }
+	// error { rest table { 'a } { } }
 	// Args:
-	// * collection: Block, list, string, vector or matrix to get all but the first item from
+	// * collection: Block, list, string, vector, matrix or table to get all but the first item from
 	// Returns:
-	// * a new collection containing all items except the first one (for matrix: all rows except first)
+	// * a new collection containing all items except the first one (for matrix/table: all rows except first)
 	"rest": { // **
 		Effect: env.EffNone,
 		Argsn:  1,
@@ -1094,8 +1143,19 @@ var builtins_collection = map[string]*env.Builtin{
 				newData := make([]float64, newRows*s1.Cols)
 				copy(newData, s1.Data[s1.Cols:])
 				return *env.NewMatrixWithData(newRows, s1.Cols, newData)
+			case env.Table:
+				if len(s1.Rows) == 0 {
+					return MakeBuiltinError(ps, "Table is empty.", "rest")
+				}
+				return tableFromRows(s1, s1.Rows[1:])
+			case *env.Table:
+				if len(s1.Rows) == 0 {
+					return MakeBuiltinError(ps, "Table is empty.", "rest")
+				}
+				rest := tableFromRows(*s1, s1.Rows[1:])
+				return &rest
 			default:
-				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.StringType, env.ListType, env.VectorType, env.MatrixType}, "rest", arg0)
+				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.StringType, env.ListType, env.VectorType, env.MatrixType, env.TableType}, "rest", arg0)
 			}
 		},
 	},
@@ -1107,11 +1167,13 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { rest\from { 1 2 3 } 0 } { 1 2 3 }
 	// equal { rest\from vector { 1.0 2.0 3.0 4.0 } 2 |first } 3.0
 	// equal { rest\from matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } 1 |rows? } 2
+	// equal { rest\from table { 'a 'b } { 1 2 3 4 } 1 } table { 'a 'b } { 3 4 }
+	// error { rest\from table { 'a } { 1 } 1 }
 	// Args:
-	// * collection: Block, list, string, vector or matrix to get items from
+	// * collection: Block, list, string, vector, matrix or table to get items from
 	// * n: Integer position to start from (0-based)
 	// Returns:
-	// * a new collection containing all items starting from position n (for matrix: from row n)
+	// * a new collection containing all items starting from position n (for matrix/table: from row n)
 	"rest\\from": { // **
 		Effect: env.EffNone,
 		Argsn:  2,
@@ -1180,8 +1242,25 @@ var builtins_collection = map[string]*env.Builtin{
 					newData := make([]float64, newRows*s1.Cols)
 					copy(newData, s1.Data[n*s1.Cols:])
 					return *env.NewMatrixWithData(newRows, s1.Cols, newData)
+				case env.Table:
+					if len(s1.Rows) == 0 {
+						return MakeBuiltinError(ps, "Table is empty.", "rest\\from")
+					}
+					if len(s1.Rows) <= int(num.Value) {
+						return MakeBuiltinError(ps, fmt.Sprintf("Table has less than %d rows.", num.Value+1), "rest\\from")
+					}
+					return tableFromRows(s1, s1.Rows[int(num.Value):])
+				case *env.Table:
+					if len(s1.Rows) == 0 {
+						return MakeBuiltinError(ps, "Table is empty.", "rest\\from")
+					}
+					if len(s1.Rows) <= int(num.Value) {
+						return MakeBuiltinError(ps, fmt.Sprintf("Table has less than %d rows.", num.Value+1), "rest\\from")
+					}
+					rest := tableFromRows(*s1, s1.Rows[int(num.Value):])
+					return &rest
 				default:
-					return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType}, "rest\\from")
+					return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType, env.TableType}, "rest\\from")
 				}
 			default:
 				return MakeArgError(ps, 2, []env.Type{env.IntegerType}, "rest\\from")
@@ -1353,10 +1432,11 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { second vector { 1.0 2.0 3.0 } } 2.0
 	// equal { second matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |first } 3.0
 	// equal { table { 'a } { 1 } |format\xlsx |second |type? } 'integer
+	// equal { second table { 'a 'b } { 1 2 3 4 } |-> "a" } 3
 	// Args:
-	// * collection: Block, list, string, vector or matrix to get the second item from
+	// * collection: Block, list, string, vector, matrix or table to get the second item from
 	// Returns:
-	// * the second item in the collection (for matrix: second row as vector)
+	// * the second item in the collection (for matrix/table: second row)
 	"second": {
 		Effect: env.EffNone, // **
 		Argsn:  1,
@@ -1398,8 +1478,18 @@ var builtins_collection = map[string]*env.Builtin{
 					return MakeBuiltinError(ps, "Bytes has no second element.", "second")
 				}
 				return *env.NewInteger(int64(s1.Value[1]))
+			case env.Table:
+				if s1.NRows() < 2 {
+					return MakeBuiltinError(ps, "Table has no second row.", "second")
+				}
+				return s1.GetRow(ps, 1)
+			case *env.Table:
+				if s1.NRows() < 2 {
+					return MakeBuiltinError(ps, "Table has no second row.", "second")
+				}
+				return s1.GetRow(ps, 1)
 			default:
-				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType, env.BytesType}, "second", arg0)
+				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType, env.BytesType, env.TableType}, "second", arg0)
 			}
 		},
 	},
@@ -1411,10 +1501,11 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { third vector { 1.0 2.0 3.0 4.0 } } 3.0
 	// equal { third matrix { 4 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 } |first } 5.0
 	// equal { table { 'a } { 1 } |format\xlsx |third |type? } 'integer
+	// equal { third table { 'a 'b } { 1 2 3 4 5 6 } |-> "b" } 6
 	// Args:
-	// * collection: Block, list, string, vector or matrix to get the third item from
+	// * collection: Block, list, string, vector, matrix or table to get the third item from
 	// Returns:
-	// * the third item in the collection (for matrix: third row as vector)
+	// * the third item in the collection (for matrix/table: third row)
 	"third": {
 		Effect: env.EffNone,
 		Argsn:  1,
@@ -1456,8 +1547,18 @@ var builtins_collection = map[string]*env.Builtin{
 					return MakeBuiltinError(ps, "Bytes has no third element.", "third")
 				}
 				return *env.NewInteger(int64(s1.Value[2]))
+			case env.Table:
+				if s1.NRows() < 3 {
+					return MakeBuiltinError(ps, "Table has no third row.", "third")
+				}
+				return s1.GetRow(ps, 2)
+			case *env.Table:
+				if s1.NRows() < 3 {
+					return MakeBuiltinError(ps, "Table has no third row.", "third")
+				}
+				return s1.GetRow(ps, 2)
 			default:
-				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType, env.BytesType}, "third", arg0)
+				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType, env.BytesType, env.TableType}, "third", arg0)
 			}
 		},
 	},
@@ -1470,10 +1571,11 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { last vector { 1.0 2.0 3.0 } } 3.0
 	// equal { last matrix { 2 3 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |first } 4.0
 	// equal { table { 'a } { 42 } |format\xlsx |last |> -1 } true  ; last byte should be >= 0
+	// equal { last table { 'a 'b } { 1 2 3 4 } |-> "a" } 3
 	// Args:
-	// * collection: Block, list, string, vector, matrix or bytes to get the last item from
+	// * collection: Block, list, string, vector, matrix, bytes or table to get the last item from
 	// Returns:
-	// * the last item in the collection (for matrix: last row as vector)
+	// * the last item in the collection (for matrix/table: last row)
 	"last": { // **
 		Effect: env.EffNone,
 		Argsn:  1,
@@ -1515,8 +1617,18 @@ var builtins_collection = map[string]*env.Builtin{
 					return MakeBuiltinError(ps, "Bytes is empty.", "last")
 				}
 				return *env.NewInteger(int64(s1.Value[len(s1.Value)-1]))
+			case env.Table:
+				if s1.NRows() == 0 {
+					return MakeBuiltinError(ps, "Table is empty.", "last")
+				}
+				return s1.GetRow(ps, s1.NRows()-1)
+			case *env.Table:
+				if s1.NRows() == 0 {
+					return MakeBuiltinError(ps, "Table is empty.", "last")
+				}
+				return s1.GetRow(ps, s1.NRows()-1)
 			default:
-				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType, env.BytesType}, "last", arg0)
+				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType, env.BytesType, env.TableType}, "last", arg0)
 			}
 		},
 	},
@@ -1529,10 +1641,12 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { try { all-before-last { } } |type? } 'error
 	// equal { before-last vector { 1.0 2.0 3.0 } |first } 1.0
 	// equal { before-last matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |rows? } 2
+	// equal { before-last table { 'a 'b } { 1 2 3 4 } } table { 'a 'b } { 1 2 }
+	// error { before-last table { 'a } { } }
 	// Args:
-	// * collection: Block, list, string, vector or matrix to get all but the last item from
+	// * collection: Block, list, string, vector, matrix or table to get all but the last item from
 	// Returns:
-	// * a new collection containing all items except the last one (for matrix: all rows except last)
+	// * a new collection containing all items except the last one (for matrix/table: all rows except last)
 	"before-last": { // **
 		Effect: env.EffNone,
 		Argsn:  1,
@@ -1570,8 +1684,19 @@ var builtins_collection = map[string]*env.Builtin{
 				newData := make([]float64, newRows*s1.Cols)
 				copy(newData, s1.Data[:newRows*s1.Cols])
 				return *env.NewMatrixWithData(newRows, s1.Cols, newData)
+			case env.Table:
+				if len(s1.Rows) == 0 {
+					return MakeBuiltinError(ps, "Table is empty.", "before-last")
+				}
+				return tableFromRows(s1, s1.Rows[:len(s1.Rows)-1])
+			case *env.Table:
+				if len(s1.Rows) == 0 {
+					return MakeBuiltinError(ps, "Table is empty.", "before-last")
+				}
+				beforeLast := tableFromRows(*s1, s1.Rows[:len(s1.Rows)-1])
+				return &beforeLast
 			default:
-				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType}, "all-before-last", arg0)
+				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType, env.TableType}, "all-before-last", arg0)
 			}
 		},
 	},
@@ -1585,6 +1710,7 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { head "abcdefg" -1 } "abcdef"
 	// equal { head "abcdefg" -5 } "ab"
 	// equal { head list { 10 20 30 40 } -1 } list { 10 20 30 }
+	// equal { head { 1 2 3 } -5 } { }
 	// Args:
 	// * collection: Block, list, string or table to get the first items from
 	// * n: Number of items to retrieve (if positive) or number to exclude from the end (if negative)
@@ -1608,6 +1734,9 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 					if numVal < 0 {
 						numVal = len(s1.Series.S) + numVal // warn: numVal is negative so we must add
+						if numVal < 0 {
+							numVal = 0
+						}
 					}
 					return *env.NewBlock(*env.NewTSeries(s1.Series.S[0:numVal]))
 				case env.List:
@@ -1619,6 +1748,9 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 					if numVal < 0 {
 						numVal = len(s1.Data) + numVal // warn: numVal is negative so we must add
+						if numVal < 0 {
+							numVal = 0
+						}
 					}
 					return *env.NewList(s1.Data[0:numVal])
 				case env.String:
@@ -1631,6 +1763,9 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 					if numVal < 0 {
 						numVal = len(str) + numVal // warn: numVal is negative so we must add
+						if numVal < 0 {
+							numVal = 0
+						}
 					}
 					return *env.NewString(string(str[0:numVal]))
 				case env.Secret:
@@ -1643,6 +1778,9 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 					if numVal < 0 {
 						numVal = len(str) + numVal // warn: numVal is negative so we must add
+						if numVal < 0 {
+							numVal = 0
+						}
 					}
 					return *env.NewSecret(string(str[0:numVal]))
 				case env.Table:
@@ -1656,10 +1794,11 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 					if numVal < 0 {
 						numVal = len(s1.Rows) + numVal // warn: numVal is negative so we must add
+						if numVal < 0 {
+							numVal = 0
+						}
 					}
-					nspr := env.NewTable(s1.Cols)
-					nspr.Rows = s1.Rows[0:numVal]
-					return *nspr
+					return tableFromRows(s1, s1.Rows[0:numVal])
 				case env.Vector:
 					if len(s1.Value) == 0 {
 						return *env.NewVector([]float64{})
@@ -2197,12 +2336,15 @@ var builtins_collection = map[string]*env.Builtin{
 	// Tests:
 	// equal { reverse { 3 1 2 3 } } { 3 2 1 3 }
 	// equal { reverse "abcd" } "dcba"
+	// equal { reverse "aé😀" } "😀éa"
 	// equal { reverse list { 1 2 3 4 } } list { 4 3 2 1 }
+	// equal { reverse table { 'a 'b } { 1 2 3 4 } } table { 'a 'b } { 3 4 1 2 }
+	// equal { reverse table { 'a 'b } { } } table { 'a 'b } { }
 	// equal { reverse { } } { }
 	// Args:
-	// * collection: Block, list or string to reverse
+	// * collection: Block, list, string or table to reverse
 	// Returns:
-	// * a new collection with items in reverse order
+	// * a new collection with items in reverse order (for table: rows reversed)
 	"reverse": { // **
 		Effect: env.EffNone,
 		Argsn:  1,
@@ -2218,12 +2360,17 @@ var builtins_collection = map[string]*env.Builtin{
 				// sort.Stable(RyeBlockSort(ss))
 				return *env.NewBlock(*env.NewTSeries(a))
 			case env.String:
-				s := block.Value
-				reversed := ""
-				for i := len(s) - 1; i >= 0; i-- {
-					reversed += string(s[i])
+				runes := []rune(block.Value)
+				for left, right := 0, len(runes)-1; left < right; left, right = left+1, right-1 {
+					runes[left], runes[right] = runes[right], runes[left]
 				}
-				return *env.NewString(reversed)
+				return *env.NewString(string(runes))
+			case env.Table:
+				reversed := reverseTableRows(block)
+				return reversed
+			case *env.Table:
+				reversed := reverseTableRows(*block)
+				return &reversed
 			case env.List: // TODO - check if this all is needed, decide in global if list is a temporary data format or keeper
 				//                                                should list turn to block after being processed or remain lists?
 				// Create slice of env.Object
@@ -2242,7 +2389,7 @@ var builtins_collection = map[string]*env.Builtin{
 				}
 				return *env.NewList(reverseList)
 			default:
-				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.StringType, env.ListType}, "reverse", arg0)
+				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.StringType, env.ListType, env.TableType}, "reverse", arg0)
 			}
 		},
 	},
@@ -2251,8 +2398,9 @@ var builtins_collection = map[string]*env.Builtin{
 	// error { reverse! { 3 1 2 3 } }
 	// equal { reverse! ref { 3 1 2 3 } } { 3 2 1 3 }
 	// equal { x: ref list { 1 2 3 } , reverse! x , x } list { 3 2 1 }
+	// equal { x: ref table { 'a 'b } { 1 2 3 4 } , reverse! x , x } table { 'a 'b } { 3 4 1 2 }
 	// Args:
-	// * collection: Reference to a block or list to reverse in-place
+	// * collection: Reference to a block, list or table to reverse in-place
 	// Returns:
 	// * the reversed collection (same reference, modified in-place)
 	"reverse!": { // **
@@ -2276,8 +2424,18 @@ var builtins_collection = map[string]*env.Builtin{
 					dataSlice[left], dataSlice[right] = dataSlice[right], dataSlice[left]
 				}
 				return *env.NewList(dataSlice)
+			case *env.Table:
+				rows := block.Rows
+				for left, right := 0, len(rows)-1; left < right; left, right = left+1, right-1 {
+					rows[left], rows[right] = rows[right], rows[left]
+				}
+				for i := range rows {
+					rows[i].Uplink = block
+				}
+				block.Indexes = nil
+				return block
 			default:
-				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.StringType, env.ListType}, "reverse!", arg0)
+				return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.StringType, env.ListType, env.TableType}, "reverse!", arg0)
 			}
 		},
 	},
@@ -2808,7 +2966,7 @@ var builtins_collection = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch s1 := arg0.(type) {
 			case env.String:
-				return *env.NewInteger(int64(len(s1.Value) - 1))
+				return *env.NewInteger(int64(len([]rune(s1.Value)) - 1))
 			case env.Dict:
 				return *env.NewInteger(int64(len(s1.Data) - 1))
 			case env.List:

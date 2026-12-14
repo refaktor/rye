@@ -2167,14 +2167,14 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	}
 
 	group "randomize"
-	"Returns a new block or list with the same values as the input but in a randomized (shuffled) order."
+	"Returns a new block, list or table with the same values as the input but in a randomized (shuffled) order."
 	{
 		argsn 1
 		argtypes {
-			1 [ Block List ]
+			1 [ Block List Table ]
 		}
-		arg `collection: Block or list of values to randomize`
-		returns `a new block or list with the same values in a randomized order`
+		arg `collection: Block, list or table of values to randomize`
+		returns `a new collection with the same values/rows in a randomized order`
 	}
 
 	{
@@ -2184,6 +2184,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { randomize list { 1 2 3 } |type? } 'list
 		equal { randomize list { 1 2 3 } |length? } 3
 		equal { randomize list { 1 2 3 } |sort } list { 1 2 3 }
+		equal { randomize table { 'a } { 1 2 3 } |type? } 'table
+		equal { randomize table { 'a } { 1 2 3 } |length? } 3
 	}
 
 	{
@@ -2469,8 +2471,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	"Creates a new collection with all items except the first one from the input collection."
 	{
 		argsn 1
-		arg `collection: Block, list, string, vector or matrix to get all but the first item from`
-		returns `a new collection containing all items except the first one (for matrix: all rows except first)`
+		arg `collection: Block, list, string, vector, matrix or table to get all but the first item from`
+		returns `a new collection containing all items except the first one (for matrix/table: all rows except first)`
 	}
 
 	{
@@ -2480,6 +2482,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { rest { 1 } } { }
 		equal { rest vector { 1.0 2.0 3.0 } |first } 2.0
 		equal { rest matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |rows? } 2
+		equal { rest table { 'a 'b } { 1 2 3 4 } } table { 'a 'b } { 3 4 }
+		error { rest table { 'a } { } }
 	}
 
 	{
@@ -2490,12 +2494,12 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		argsn 2
 		argtypes {
-			1 [ Block List String Vector Matrix ]
+			1 [ Block List String Vector Matrix Table ]
 			2 [ Integer ]
 		}
-		arg `collection: Block, list, string, vector or matrix to get items from`
+		arg `collection: Block, list, string, vector, matrix or table to get items from`
 		arg `n: Integer position to start from (0-based)`
-		returns `a new collection containing all items starting from position n (for matrix: from row n)`
+		returns `a new collection containing all items starting from position n (for matrix/table: from row n)`
 	}
 
 	{
@@ -2505,6 +2509,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { rest\from { 1 2 3 } 0 } { 1 2 3 }
 		equal { rest\from vector { 1.0 2.0 3.0 4.0 } 2 |first } 3.0
 		equal { rest\from matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } 1 |rows? } 2
+		equal { rest\from table { 'a 'b } { 1 2 3 4 } 1 } table { 'a 'b } { 3 4 }
+		error { rest\from table { 'a } { 1 } 1 }
 	}
 
 	{
@@ -2540,8 +2546,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	"Retrieves the second item from a collection (block, list, string, vector, matrix, or bytes)."
 	{
 		argsn 1
-		arg `collection: Block, list, string, vector or matrix to get the second item from`
-		returns `the second item in the collection (for matrix: second row as vector)`
+		arg `collection: Block, list, string, vector, matrix or table to get the second item from`
+		returns `the second item in the collection (for matrix/table: second row)`
 	}
 
 	{
@@ -2551,6 +2557,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { second vector { 1.0 2.0 3.0 } } 2.0
 		equal { second matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |first } 3.0
 		equal { table { 'a } { 1 } |format\xlsx |second |type? } 'integer
+		equal { second table { 'a 'b } { 1 2 3 4 } |-> "a" } 3
 	}
 
 	{
@@ -2560,8 +2567,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	"Retrieves the third item from a collection (block, list, string, vector, matrix, or bytes)."
 	{
 		argsn 1
-		arg `collection: Block, list, string, vector or matrix to get the third item from`
-		returns `the third item in the collection (for matrix: third row as vector)`
+		arg `collection: Block, list, string, vector, matrix or table to get the third item from`
+		returns `the third item in the collection (for matrix/table: third row)`
 	}
 
 	{
@@ -2571,6 +2578,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { third vector { 1.0 2.0 3.0 4.0 } } 3.0
 		equal { third matrix { 4 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 } |first } 5.0
 		equal { table { 'a } { 1 } |format\xlsx |third |type? } 'integer
+		equal { third table { 'a 'b } { 1 2 3 4 5 6 } |-> "b" } 6
 	}
 
 	{
@@ -2580,8 +2588,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	"Retrieves the last item from a collection (block, list, string, vector, matrix, or bytes)."
 	{
 		argsn 1
-		arg `collection: Block, list, string, vector, matrix or bytes to get the last item from`
-		returns `the last item in the collection (for matrix: last row as vector)`
+		arg `collection: Block, list, string, vector, matrix, bytes or table to get the last item from`
+		returns `the last item in the collection (for matrix/table: last row)`
 	}
 
 	{
@@ -2592,6 +2600,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { last vector { 1.0 2.0 3.0 } } 3.0
 		equal { last matrix { 2 3 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |first } 4.0
 		equal { table { 'a } { 42 } |format\xlsx |last |> -1 } true  ; last byte should be >= 0
+		equal { last table { 'a 'b } { 1 2 3 4 } |-> "a" } 3
 	}
 
 	{
@@ -2601,8 +2610,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	"Creates a new collection with all items except the last one from the input collection."
 	{
 		argsn 1
-		arg `collection: Block, list, string, vector or matrix to get all but the last item from`
-		returns `a new collection containing all items except the last one (for matrix: all rows except last)`
+		arg `collection: Block, list, string, vector, matrix or table to get all but the last item from`
+		returns `a new collection containing all items except the last one (for matrix/table: all rows except last)`
 	}
 
 	{
@@ -2613,6 +2622,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { try { all-before-last { } } |type? } 'error
 		equal { before-last vector { 1.0 2.0 3.0 } |first } 1.0
 		equal { before-last matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |rows? } 2
+		equal { before-last table { 'a 'b } { 1 2 3 4 } } table { 'a 'b } { 1 2 }
+		error { before-last table { 'a } { } }
 	}
 
 	{
@@ -2636,6 +2647,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { head "abcdefg" -1 } "abcdef"
 		equal { head "abcdefg" -5 } "ab"
 		equal { head list { 10 20 30 40 } -1 } list { 10 20 30 }
+		equal { head { 1 2 3 } -5 } { }
 	}
 
 	{
@@ -2812,14 +2824,17 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	"Creates a new collection with items in reverse order from the input collection."
 	{
 		argsn 1
-		arg `collection: Block, list or string to reverse`
-		returns `a new collection with items in reverse order`
+		arg `collection: Block, list, string or table to reverse`
+		returns `a new collection with items in reverse order (for table: rows reversed)`
 	}
 
 	{
 		equal { reverse { 3 1 2 3 } } { 3 2 1 3 }
 		equal { reverse "abcd" } "dcba"
+		equal { reverse "aé😀" } "😀éa"
 		equal { reverse list { 1 2 3 4 } } list { 4 3 2 1 }
+		equal { reverse table { 'a 'b } { 1 2 3 4 } } table { 'a 'b } { 3 4 1 2 }
+		equal { reverse table { 'a 'b } { } } table { 'a 'b } { }
 		equal { reverse { } } { }
 	}
 
@@ -2830,7 +2845,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	"Reverses a block or list in-place and returns the modified collection."
 	{
 		argsn 1
-		arg `collection: Reference to a block or list to reverse in-place`
+		arg `collection: Reference to a block, list or table to reverse in-place`
 		returns `the reversed collection (same reference, modified in-place)`
 	}
 
@@ -2838,6 +2853,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		error { reverse! { 3 1 2 3 } }
 		equal { reverse! ref { 3 1 2 3 } } { 3 2 1 3 }
 		equal { x: ref list { 1 2 3 } , reverse! x , x } list { 3 2 1 }
+		equal { x: ref table { 'a 'b } { 1 2 3 4 } , reverse! x , x } table { 'a 'b } { 3 4 1 2 }
 	}
 
 	{
