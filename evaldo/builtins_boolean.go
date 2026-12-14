@@ -293,6 +293,9 @@ var builtins_boolean = map[string]*env.Builtin{
 	// equal { any\with 5 { - 10 , + 10 } } -5
 	// equal { any\with false { .not , .string } } true
 	// equal { any\with "abc" { .length? , .string } } 3
+	// equal { any\with 7 ?is-odd } true
+	// equal { any\with 8 ?is-odd } false
+	// equal { any\with 10 fn { x } { is-even x } } true
 	// error { any\with 5 "not-a-block" }
 	// Args:
 	// * value: Value to be used as input to each expression in the block (or single callable)

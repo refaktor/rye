@@ -191,14 +191,14 @@ section "Boolean" "Functions that work with true and false values." {
 	}
 
 	group "any\\with"
-	"Evaluates expressions in a block with the provided value injected, returning the first truthy result or the last result if none are truthy. Commas between expressions are supported."
+	"Evaluates expressions in a block with the provided value injected, returning the first truthy result or the last result if none are truthy. Commas between expressions are supported. A single function or builtin is called once and its result returned."
 	{
 		argsn 2
 		argtypes {
-			2 [ Block ]
+			2 [ Block Function Builtin ]
 		}
-		arg `value: Value to be used as input to each expression in the block`
-		arg `block: Block of expressions to evaluate with the provided value injected`
+		arg `value: Value to be used as input to each expression in the block (or single callable)`
+		arg `predicate: Block of expressions, or a function/builtin, to evaluate with the provided value injected`
 		returns `the first truthy result of applying an expression to the value, or the last result if none are truthy`
 	}
 
@@ -208,6 +208,9 @@ section "Boolean" "Functions that work with true and false values." {
 		equal { any\with 5 { - 10 , + 10 } } -5
 		equal { any\with false { .not , .string } } true
 		equal { any\with "abc" { .length? , .string } } 3
+		equal { any\with 7 ?is-odd } true
+		equal { any\with 8 ?is-odd } false
+		equal { any\with 10 fn { x } { is-even x } } true
 		error { any\with 5 "not-a-block" }
 	}
 
@@ -443,6 +446,34 @@ section "Numbers" "Integer arithmetic, sign checks, random numbers, and numeric 
 		equal { 2 .is-even } true
 		equal { 0 .is-even } true
 		equal { -4 .is-even } true
+	}
+
+	{
+	}
+
+	group "is-between"
+	"Checks if a number is within an inclusive range [min, max]."
+	{
+		argsn 3
+		pure
+		argtypes {
+			1 [ Integer Decimal ]
+		}
+		arg `value: Integer or decimal value to check`
+		arg `min: Integer or decimal lower bound (inclusive)`
+		arg `max: Integer or decimal upper bound (inclusive)`
+		returns `boolean true if min <= value <= max, false otherwise`
+	}
+
+	{
+		equal { 5 .is-between 1 10 } true
+		equal { 1 .is-between 1 10 } true
+		equal { 10 .is-between 1 10 } true
+		equal { 0 .is-between 1 10 } false
+		equal { 11 .is-between 1 10 } false
+		equal { 5.5 .is-between 1.0 10.0 } true
+		equal { 5 .is-between 5.5 10.5 } false
+		error { "x" .is-between 1 10 }
 	}
 
 	{
@@ -2216,7 +2247,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		argsn 2
 		argtypes {
-			1 [ Integer ]
+			1 [ Block Table ]
 			2 [ Integer ]
 		}
 		arg `collection: Block, list or table to sample from`
@@ -2227,6 +2258,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		equal { sample { 1 2 3 4 } 2 |length? } 2
 		equal { sample { 123 123 123 123 } 3 |-> 0 } 123
+		equal { sample table { 'a } { 1 2 3 4 } 2 |length? } 2
+		equal { sample table { 'a } { 9 9 9 } 3 |column? "a" |sort } { 9 9 9 }
 		; equal { sample list { 1 2 3 4 5 } 3 |length? } 3
 	}
 
@@ -2455,6 +2488,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		equal { first { 1 2 3 4 } } 1
 		equal { first "abcde" } "a"
+		equal { first "é😀" } "é"
 		equal { first list { 1 2 3 } } 1
 		equal { first { { "nested" } 2 3 } } { "nested" }
 		equal { table { 'a } { 42 } |format\xlsx |first |> 0 } true  ; first byte should be positive integer
@@ -2478,6 +2512,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		equal { rest { 1 2 3 4 } } { 2 3 4 }
 		equal { rest "abcde" } "bcde"
+		equal { rest "aé😀" } "é😀"
 		equal { rest list { 1 2 3 } } list { 2 3 }
 		equal { rest { 1 } } { }
 		equal { rest vector { 1.0 2.0 3.0 } |first } 2.0
@@ -2505,6 +2540,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		equal { rest\from { 1 2 3 4 5 6 } 3 } { 4 5 6 }
 		equal { rest\from "abcdefg" 1 } "bcdefg"
+		equal { rest\from "aé😀" 1 } "é😀"
 		equal { rest\from list { 1 2 3 4 } 2 } list { 3 4 }
 		equal { rest\from { 1 2 3 } 0 } { 1 2 3 }
 		equal { rest\from vector { 1.0 2.0 3.0 4.0 } 2 |first } 3.0
@@ -2537,6 +2573,11 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { tail "abcde" -1 } "bcde"
 		equal { tail "abcde" -2 } "cde"
 		equal { tail list { 1 2 3 4 5 } -1 } list { 2 3 4 5 }
+		equal { tail table { 'a 'b } { 1 2 3 4 } 2 } table { 'a 'b } { 1 2 3 4 }
+		equal { tail table { 'a 'b } { 1 2 3 4 } -1 } table { 'a 'b } { 3 4 }
+		equal { tail table { 'a } { 1 2 } 5 } table { 'a } { 1 2 }
+		equal { tail "aé😀" 2 } "é😀"
+		equal { tail "aé😀" -1 } "é😀"
 	}
 
 	{
@@ -2553,6 +2594,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		equal { second { 123 234 345 } } 234
 		equal { second "abc" } "b"
+		equal { second "aé😀" } "é"
 		equal { second list { 10 20 30 } } 20
 		equal { second vector { 1.0 2.0 3.0 } } 2.0
 		equal { second matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |first } 3.0
@@ -2574,6 +2616,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		equal { third { 123 234 345 } } 345
 		equal { third "abcde" } "c"
+		equal { third "aé😀" } "😀"
 		equal { third list { 10 20 30 40 } } 30
 		equal { third vector { 1.0 2.0 3.0 4.0 } } 3.0
 		equal { third matrix { 4 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 } |first } 5.0
@@ -2595,6 +2638,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		equal { last { 1 2 } } 2
 		equal { last "abcd" } "d"
+		equal { last "aé😀" } "😀"
 		equal { last list { 4 5 6 } } 6
 		equal { try { last { } } |type? } 'error
 		equal { last vector { 1.0 2.0 3.0 } } 3.0
@@ -2648,6 +2692,8 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { head "abcdefg" -5 } "ab"
 		equal { head list { 10 20 30 40 } -1 } list { 10 20 30 }
 		equal { head { 1 2 3 } -5 } { }
+		equal { head "aé😀" 2 } "aé"
+		equal { head "aé😀" -1 } "aé"
 	}
 
 	{
@@ -2670,6 +2716,54 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		error { nth list { 10 20 30 40 } 0 }
 		equal { table { 'a } { 1 } |format\xlsx |nth 1 |type? } 'integer
 		; equal { nth table { 'a 'b } { 1 2 } { 3 4 } 2 } table-row { 'a 3 'b 4 }
+	}
+
+	{
+	}
+
+	group "pick"
+	"Selects the elements at the given 1-based positions from a collection, in the order given."
+	{
+		argsn 2
+		pure
+		argtypes {
+			1 [ Block List String ]
+			2 [ Integer Block ]
+		}
+		arg `collection: Block, list or string to select items from`
+		arg `positions: Block of integer positions to select (1-based)`
+		returns `a new collection containing the elements at the requested positions`
+	}
+
+	{
+		equal { pick { 10 20 30 40 } { 2 4 } } { 20 40 }
+		equal { pick { "a" "b" "c" } { 1 } } { "a" }
+		equal { pick "abcdef" { 1 3 5 } } "ace"
+		equal { pick list { 10 20 30 } { 1 3 } } list { 10 30 }
+		error { pick { 1 2 3 } { 5 } }
+	}
+
+	{
+	}
+
+	group "pluck"
+	"Extracts the value of a key from each element of a collection (shorthand for map with ->)."
+	{
+		argsn 2
+		pure
+		argtypes {
+			1 [ Block List ]
+			2 [ String Word Integer ]
+		}
+		arg `collection: Block or list of dicts/rows to extract from`
+		arg `key: String key, word column name, or integer index to extract from each element`
+		returns `a new block with the extracted value from each element`
+	}
+
+	{
+		equal { pluck { { "name" "a" "val" 1 } { "name" "b" "val" 2 } } 1 } { "a" "b" }
+		equal { pluck list { { 1 2 } { 3 4 } } 0 } { 1 3 }
+		equal { pluck { } "x" } { }
 	}
 
 	{
@@ -2756,7 +2850,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 	{
 		argsn 2
 		argtypes {
-			2 [ Block ]
+			2 [ Block Builtin Function ]
 		}
 		arg `collection: Block or list to sort`
 		arg `key-fn: Block, builtin, or function that transforms each value to a sortable key (evaluated once per element)`
@@ -2770,7 +2864,7 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { sort\by\key { "abc" "a" "ab" } { .length? } } { "a" "ab" "abc" }
 		equal { sort\by\key list { 5 3 1 4 } { * -1 } } list { 5 4 3 1 }
 		equal { sort\by\key { "abc" "a" "ab" } ?length? } { "a" "ab" "abc" }
-		equal { sort\by\key { 6 12 1 } fn { x } { * x -1 } } { 12 6 1 }
+		equal { sort\by\key { 6 12 1 } fn { x } { x * -1 } } { 12 6 1 }
 	}
 
 	{
@@ -4936,46 +5030,51 @@ section "Flow control" "Functions for conditional execution and branching logic"
 	}
 
 	group "when"
-	"Conditionally executes an action block if a condition block evaluates to true, injecting the same value into both blocks and returning the value of the action block if the condition is truthy or the original value otherwise."
+	"Conditionally executes an action (block, function, or builtin) if a condition predicate (block, function, or builtin) is truthy, injecting the same value into both and returning the action's result if the condition is truthy or the original value otherwise."
 	{
 		argsn 3
 		pure
 		argtypes {
-			2 [ Block ]
-			3 [ Block ]
+			2 [ Block Function Builtin ]
+			3 [ Block Function Builtin ]
 		}
-		arg `value: Value to inject into both condition and action blocks`
-		arg `condition: Block that evaluates to a truthy/falsy value with the injected value`
-		arg `action: Block to execute if condition is truthy, with the injected value`
-		returns `the value of the evaluated action block if condition is truthy or the original injected value if condition is falsy`
+		arg `value: Value to inject into both condition and action callables`
+		arg `condition: Block, function, or builtin that evaluates to a truthy/falsy value with the injected value`
+		arg `action: Block, function, or builtin to execute if condition is truthy, with the injected value`
+		returns `the value of the evaluated action if condition is truthy or the original injected value if condition is falsy`
 	}
 
 	{
 		equal  { 10 .when { > 5 } { + 3 } } 13
 		equal  { 10 .when { < 5 } { + 3 } } 10
+		equal  { 10 .when ?is-odd { + 3 } } 10
+		equal  { 11 .when ?is-odd { + 3 } } 14
+		equal  { 10 .when fn { x } { is-even x } { + 3 } } 13
 	}
 
 	{
 	}
 
 	group "^when"
-	"Conditionally executes an action block if a condition block evaluates to true, injecting the same value into both blocks and returning the value of the action block if the condition is truthy or the original value otherwise."
+	"Like when but also sets the return flag after the action executes, so the result immediately exits the current function."
 	{
 		argsn 3
 		pure
 		argtypes {
-			2 [ Block ]
-			3 [ Block ]
+			2 [ Block Function Builtin ]
+			3 [ Block Function Builtin ]
 		}
-		arg `value: Value to inject into both condition and action blocks`
-		arg `condition: Block that evaluates to a truthy/falsy value with the injected value`
-		arg `action: Block to execute if condition is truthy, with the injected value`
-		returns `the value of the evaluated action block if condition is truthy or the original injected value if condition is falsy`
+		arg `value: Value to inject into both condition and action callables`
+		arg `condition: Block, function, or builtin that evaluates to a truthy/falsy value with the injected value`
+		arg `action: Block, function, or builtin to execute if condition is truthy, with the injected value`
+		returns `the value of the evaluated action if condition is truthy or the original injected value if condition is falsy`
 	}
 
 	{
-		equal  { 10 .when { > 5 } { + 3 } } 13
-		equal  { 10 .when { < 5 } { + 3 } } 10
+		equal  { 10 .^when { > 5 } { + 3 } } 13
+		equal  { 10 .^when { < 5 } { + 3 } } 10
+		equal  { 11 .^when ?is-odd { + 3 } } 14
+		equal  { 10 .^when fn { x } { is-even x } { + 3 } } 13
 	}
 
 	{
@@ -6599,6 +6698,9 @@ section "Other" "Assignments, word lookup, contexts, and runtime helpers." {
 	"Checks the signature, if OK then loads a string into Rye values."
 	{
 		argsn 1
+		argtypes {
+			1 [ String ]
+		}
 		arg `source: String containing signed Rye code to verify and load`
 		returns `Block containing the parsed Rye values if signature is valid`
 	}
@@ -7775,11 +7877,11 @@ section "Failure" "Handling failures" {
 	}
 
 	group "ensure\\with"
-	"Injects a value into a validation block and returns the value if the block is truthy, otherwise creates an error."
+	"Injects a value into a validation block, function, or builtin and returns the value if the predicate is truthy, otherwise creates an error."
 	{
 		argsn 3
 		argtypes {
-			2 [ Block ]
+			2 [ Block Function Builtin ]
 		}
 		arg `value: Value to inject into the validation block`
 		arg `block: Block that receives the value and returns truthy/falsy result`
@@ -7790,6 +7892,10 @@ section "Failure" "Handling failures" {
 	{
 		equal { dict { "status" 200 } |ensure\with { -> "status" = 200 } "status check failed" } dict { "status" 200 }
 		equal { try { dict { "status" 404 } |ensure\with { -> "status" = 200 } "status check failed" } |message? } "status check failed"
+		equal { 7 |ensure\with ?is-odd "must be odd" } 7
+		equal { try { 8 |ensure\with ?is-odd "must be odd" } |message? } "must be odd"
+		equal { 10 |ensure\with fn { x } { is-even x } "must be even" } 10
+		equal { try { 9 |ensure\with fn { x } { is-even x } "must be even" } |message? } "must be even"
 	}
 
 	{
@@ -7800,7 +7906,7 @@ section "Failure" "Handling failures" {
 	{
 		argsn 3
 		argtypes {
-			2 [ Block ]
+			2 [ Block Function Builtin ]
 		}
 		arg `value: Value to inject into the validation block`
 		arg `block: Block that receives the value and returns truthy/falsy result`
@@ -9238,6 +9344,29 @@ section "Miscellaneous" "Ordering, indexing, joining, and type inference for tab
 
 	{
 		"group table rows by name, running various aggregations on the val column\ntable { \"name\" \"val\" } { \"a\" 1 \"b\" 6 \"a\" 5 \"b\" 10 \"a\" 7 }\n|group-by 'name { 'name count 'val sum 'val min 'val max 'val avg }\n|order-by! 'name 'asc"
+	}
+
+	group "count-by"
+	"Groups a table by the given column(s) and counts rows per group, sorted by count descending."
+	{
+		argsn 2
+		argtypes {
+			1 [ Table ]
+			2 [ Word String Block ]
+		}
+		arg `sheet: Table to group and count.`
+		arg `columns: Word, String, or Block of column names to group by.`
+		returns `new Table with one row per group and a count column, sorted by count descending.`
+	}
+
+	{
+		equal { table { "status" } { "ok" "err" "ok" "ok" "err" } |count-by 'status |column? "status_count" } { 3 2 }
+		equal { table { "status" } { "ok" "err" "ok" "ok" "err" } |count-by 'status |column? "status" } { "ok" "err" }
+		equal { table { "g" "n" } { "a" 1 "a" 2 "b" 3 } |count-by 'g |length? } 2
+		equal { table { "g" } { "x" "y" "z" } |count-by "g" |column? "g_count" } { 1 1 1 }
+	}
+
+	{
 	}
 
 	group "A1"

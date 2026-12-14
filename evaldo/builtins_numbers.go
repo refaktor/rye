@@ -349,6 +349,47 @@ var builtins_numbers = map[string]*env.Builtin{
 	},
 
 	// Tests:
+	// equal { 5 .is-between 1 10 } true
+	// equal { 1 .is-between 1 10 } true
+	// equal { 10 .is-between 1 10 } true
+	// equal { 0 .is-between 1 10 } false
+	// equal { 11 .is-between 1 10 } false
+	// equal { 5.5 .is-between 1.0 10.0 } true
+	// equal { 5 .is-between 5.5 10.5 } false
+	// error { "x" .is-between 1 10 }
+	// Args:
+	// * value: Integer or decimal value to check
+	// * min: Integer or decimal lower bound (inclusive)
+	// * max: Integer or decimal upper bound (inclusive)
+	// Returns:
+	// * boolean true if min <= value <= max, false otherwise
+	"is-between": {
+		Effect: env.EffNone,
+		Argsn:  3,
+		Doc:    "Checks if a number is within an inclusive range [min, max].",
+		Pure:   true,
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			toNum := func(o env.Object) (float64, bool) {
+				switch v := o.(type) {
+				case env.Integer:
+					return float64(v.Value), true
+				case env.Decimal:
+					return v.Value, true
+				default:
+					return 0, false
+				}
+			}
+			val, ok1 := toNum(arg0)
+			min, ok2 := toNum(arg1)
+			max, ok3 := toNum(arg2)
+			if !ok1 || !ok2 || !ok3 {
+				return MakeArgError(ps, 1, []env.Type{env.IntegerType, env.DecimalType}, "is-between")
+			}
+			return *env.NewBoolean(val >= min && val <= max)
+		},
+	},
+
+	// Tests:
 	// equal { 4 .mod 2 } 0
 	// equal { 5 .mod 2 } 1
 	// equal { 5 .mod 3 } 2

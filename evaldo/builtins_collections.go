@@ -225,6 +225,8 @@ var builtins_collection = map[string]*env.Builtin{
 	// Tests:
 	// equal { sample { 1 2 3 4 } 2 |length? } 2
 	// equal { sample { 123 123 123 123 } 3 |-> 0 } 123
+	// equal { sample table { 'a } { 1 2 3 4 } 2 |length? } 2
+	// equal { sample table { 'a } { 9 9 9 } 3 |column? "a" |sort } { 9 9 9 }
 	// ; equal { sample list { 1 2 3 4 5 } 3 |length? } 3
 	// Args:
 	// * collection: Block, list or table to sample from
@@ -254,21 +256,17 @@ var builtins_collection = map[string]*env.Builtin{
 				}
 				return *env.NewBlock(*env.NewTSeries(newl))
 			case env.Table:
-				blkLen := len(arg.Rows)
-				if blkLen < int(num.Value) {
+				if len(arg.Rows) < int(num.Value) {
 					return MakeBuiltinError(ps, "size smaller than sample size", "sample")
 				}
 				indexes := util.GenSampleIndexes(len(arg.Rows), int(num.Value))
-				nspr := env.NewTable(arg.Cols)
-
 				newl := make([]env.TableRow, len(indexes))
 				for i := 0; i < len(indexes); i++ {
 					newl[i] = arg.Rows[indexes[i]]
 				}
-				nspr.Rows = newl
-				return *nspr
+				return tableFromRows(arg, newl)
 			default:
-				return MakeArgError(ps, 1, []env.Type{env.IntegerType}, "sample")
+				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.TableType}, "sample")
 			}
 		},
 	},
@@ -1019,6 +1017,7 @@ var builtins_collection = map[string]*env.Builtin{
 	// Tests:
 	// equal { first { 1 2 3 4 } } 1
 	// equal { first "abcde" } "a"
+	// equal { first "é😀" } "é"
 	// equal { first list { 1 2 3 } } 1
 	// equal { first { { "nested" } 2 3 } } { "nested" }
 	// equal { table { 'a } { 42 } |format\xlsx |first |> 0 } true  ; first byte should be positive integer
@@ -1090,6 +1089,7 @@ var builtins_collection = map[string]*env.Builtin{
 	// Tests:
 	// equal { rest { 1 2 3 4 } } { 2 3 4 }
 	// equal { rest "abcde" } "bcde"
+	// equal { rest "aé😀" } "é😀"
 	// equal { rest list { 1 2 3 } } list { 2 3 }
 	// equal { rest { 1 } } { }
 	// equal { rest vector { 1.0 2.0 3.0 } |first } 2.0
@@ -1163,6 +1163,7 @@ var builtins_collection = map[string]*env.Builtin{
 	// Tests:
 	// equal { rest\from { 1 2 3 4 5 6 } 3 } { 4 5 6 }
 	// equal { rest\from "abcdefg" 1 } "bcdefg"
+	// equal { rest\from "aé😀" 1 } "é😀"
 	// equal { rest\from list { 1 2 3 4 } 2 } list { 3 4 }
 	// equal { rest\from { 1 2 3 } 0 } { 1 2 3 }
 	// equal { rest\from vector { 1.0 2.0 3.0 4.0 } 2 |first } 3.0
@@ -1280,6 +1281,11 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { tail "abcde" -1 } "bcde"
 	// equal { tail "abcde" -2 } "cde"
 	// equal { tail list { 1 2 3 4 5 } -1 } list { 2 3 4 5 }
+	// equal { tail table { 'a 'b } { 1 2 3 4 } 2 } table { 'a 'b } { 1 2 3 4 }
+	// equal { tail table { 'a 'b } { 1 2 3 4 } -1 } table { 'a 'b } { 3 4 }
+	// equal { tail table { 'a } { 1 2 } 5 } table { 'a } { 1 2 }
+	// equal { tail "aé😀" 2 } "é😀"
+	// equal { tail "aé😀" -1 } "é😀"
 	// Args:
 	// * collection: Block, list, string, table, vector or matrix to get the last items from
 	// * n: Number of items to retrieve from the end; if negative, all but the first |n| items
@@ -1357,24 +1363,20 @@ var builtins_collection = map[string]*env.Builtin{
 					}
 					return *env.NewSecret(string(str[len(str)-numVal:]))
 				case env.Table:
-					nspr := env.NewTable(s1.Cols)
 					if len(s1.Rows) == 0 {
-						nspr.Rows = []env.TableRow{}
-						return *nspr
+						return tableFromRows(s1, nil)
 					}
 					if numVal < 0 {
 						startIdx := -numVal
 						if startIdx > len(s1.Rows) {
 							startIdx = len(s1.Rows)
 						}
-						nspr.Rows = s1.Rows[startIdx:]
-						return *nspr
+						return tableFromRows(s1, s1.Rows[startIdx:])
 					}
 					if len(s1.Rows) < numVal {
 						numVal = len(s1.Rows)
 					}
-					nspr.Rows = s1.Rows[len(s1.Rows)-numVal:]
-					return *nspr
+					return tableFromRows(s1, s1.Rows[len(s1.Rows)-numVal:])
 				case env.Vector:
 					if len(s1.Value) == 0 {
 						return *env.NewVector([]float64{})
@@ -1417,7 +1419,7 @@ var builtins_collection = map[string]*env.Builtin{
 					copy(newData, s1.Data[startRow*s1.Cols:])
 					return *env.NewMatrixWithData(numVal, s1.Cols, newData)
 				default:
-					return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType}, "tail", arg0)
+					return MakeArgError2(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType, env.VectorType, env.MatrixType, env.TableType}, "tail", arg0)
 				}
 			default:
 				return MakeArgError2(ps, 2, []env.Type{env.IntegerType}, "tail", arg1)
@@ -1428,6 +1430,7 @@ var builtins_collection = map[string]*env.Builtin{
 	// Tests:
 	// equal { second { 123 234 345 } } 234
 	// equal { second "abc" } "b"
+	// equal { second "aé😀" } "é"
 	// equal { second list { 10 20 30 } } 20
 	// equal { second vector { 1.0 2.0 3.0 } } 2.0
 	// equal { second matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } |first } 3.0
@@ -1497,6 +1500,7 @@ var builtins_collection = map[string]*env.Builtin{
 	// Tests:
 	// equal { third { 123 234 345 } } 345
 	// equal { third "abcde" } "c"
+	// equal { third "aé😀" } "😀"
 	// equal { third list { 10 20 30 40 } } 30
 	// equal { third vector { 1.0 2.0 3.0 4.0 } } 3.0
 	// equal { third matrix { 4 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 } |first } 5.0
@@ -1566,6 +1570,7 @@ var builtins_collection = map[string]*env.Builtin{
 	// Tests:
 	// equal { last { 1 2 } } 2
 	// equal { last "abcd" } "d"
+	// equal { last "aé😀" } "😀"
 	// equal { last list { 4 5 6 } } 6
 	// equal { try { last { } } |type? } 'error
 	// equal { last vector { 1.0 2.0 3.0 } } 3.0
@@ -1711,6 +1716,8 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { head "abcdefg" -5 } "ab"
 	// equal { head list { 10 20 30 40 } -1 } list { 10 20 30 }
 	// equal { head { 1 2 3 } -5 } { }
+	// equal { head "aé😀" 2 } "aé"
+	// equal { head "aé😀" -1 } "aé"
 	// Args:
 	// * collection: Block, list, string or table to get the first items from
 	// * n: Number of items to retrieve (if positive) or number to exclude from the end (if negative)
@@ -1898,6 +1905,118 @@ var builtins_collection = map[string]*env.Builtin{
 			default:
 				return MakeArgError(ps, 2, []env.Type{env.IntegerType}, "nth")
 			}*/
+		},
+	},
+
+	// Tests:
+	// equal { pick { 10 20 30 40 } { 2 4 } } { 20 40 }
+	// equal { pick { "a" "b" "c" } { 1 } } { "a" }
+	// equal { pick "abcdef" { 1 3 5 } } "ace"
+	// equal { pick list { 10 20 30 } { 1 3 } } list { 10 30 }
+	// error { pick { 1 2 3 } { 5 } }
+	// Args:
+	// * collection: Block, list or string to select items from
+	// * positions: Block of integer positions to select (1-based)
+	// Returns:
+	// * a new collection containing the elements at the requested positions
+	"pick": { // **
+		Effect: env.EffNone,
+		Argsn:  2,
+		Doc:    "Selects the elements at the given 1-based positions from a collection, in the order given.",
+		Pure:   true,
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch positions := arg1.(type) {
+			case env.Block:
+				idxs := make([]int, len(positions.Series.S))
+				for i, p := range positions.Series.S {
+					pi, ok := p.(env.Integer)
+					if !ok {
+						return MakeArgError(ps, 2, []env.Type{env.IntegerType}, "pick")
+					}
+					idxs[i] = int(pi.Value)
+				}
+				switch s1 := arg0.(type) {
+				case env.Block:
+					res := make([]env.Object, len(idxs))
+					for i, idx := range idxs {
+						if idx < 1 || idx > len(s1.Series.S) {
+							return MakeBuiltinError(ps, fmt.Sprintf("Position %d is out of bounds (block length is %d)", idx, len(s1.Series.S)), "pick")
+						}
+						res[i] = s1.Series.Get(idx - 1)
+					}
+					return *env.NewBlock(*env.NewTSeries(res))
+				case env.List:
+					res := make([]any, len(idxs))
+					for i, idx := range idxs {
+						if idx < 1 || idx > len(s1.Data) {
+							return MakeBuiltinError(ps, fmt.Sprintf("Position %d is out of bounds (list length is %d)", idx, len(s1.Data)), "pick")
+						}
+						res[i] = s1.Data[idx-1]
+					}
+					return *env.NewList(res)
+				case env.String:
+					runes := []rune(s1.Value)
+					var bu strings.Builder
+					for _, idx := range idxs {
+						if idx < 1 || idx > len(runes) {
+							return MakeBuiltinError(ps, fmt.Sprintf("Position %d is out of bounds (string length is %d)", idx, len(runes)), "pick")
+						}
+						bu.WriteRune(runes[idx-1])
+					}
+					return *env.NewString(bu.String())
+				default:
+					return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType, env.StringType}, "pick")
+				}
+			default:
+				return MakeArgError(ps, 2, []env.Type{env.BlockType}, "pick")
+			}
+		},
+	},
+
+	// Tests:
+	// equal { pluck { { "name" "a" "val" 1 } { "name" "b" "val" 2 } } 1 } { "a" "b" }
+	// equal { pluck list { { 1 2 } { 3 4 } } 0 } { 1 3 }
+	// equal { pluck { } "x" } { }
+	// Args:
+	// * collection: Block or list of dicts/rows to extract from
+	// * key: String key, word column name, or integer index to extract from each element
+	// Returns:
+	// * a new block with the extracted value from each element
+	"pluck": { // **
+		Effect: env.EffNone,
+		Argsn:  2,
+		Doc:    "Extracts the value of a key from each element of a collection (shorthand for map with ->).",
+		Pure:   true,
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			// Normalize the key to a value type that getFrom understands.
+			var key env.Object
+			switch k := arg1.(type) {
+			case env.String:
+				key = k
+			case env.Word:
+				key = env.String{Value: ps.Idx.GetWord(k.Index)}
+			case env.Tagword:
+				key = env.String{Value: ps.Idx.GetWord(k.Index)}
+			case env.Integer:
+				key = k
+			default:
+				return MakeArgError(ps, 2, []env.Type{env.StringType, env.WordType, env.IntegerType}, "pluck")
+			}
+			switch coll := arg0.(type) {
+			case env.Collection:
+				l := coll.Length()
+				newl := make([]env.Object, l)
+				for i := 0; i < l; i++ {
+					r := getFrom(ps, coll.Get(i), key, false)
+					if ps.ErrorFlag || ps.FailureFlag {
+						return r
+					}
+					newl[i] = r
+				}
+				return *env.NewBlock(*env.NewTSeries(newl))
+			default:
+				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType}, "pluck")
+			}
 		},
 	},
 
@@ -2097,7 +2216,7 @@ var builtins_collection = map[string]*env.Builtin{
 	// equal { sort\by\key { "abc" "a" "ab" } { .length? } } { "a" "ab" "abc" }
 	// equal { sort\by\key list { 5 3 1 4 } { * -1 } } list { 5 4 3 1 }
 	// equal { sort\by\key { "abc" "a" "ab" } ?length? } { "a" "ab" "abc" }
-	// equal { sort\by\key { 6 12 1 } fn { x } { * x -1 } } { 12 6 1 }
+	// equal { sort\by\key { 6 12 1 } fn { x } { x * -1 } } { 12 6 1 }
 	// Args:
 	// * collection: Block or list to sort
 	// * key-fn: Block, builtin, or function that transforms each value to a sortable key (evaluated once per element)
