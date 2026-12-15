@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Type int
@@ -659,12 +660,18 @@ func (i String) Dump(e Idxs) string {
 }
 
 func (o String) Length() int {
-	return len(o.Value)
+	return utf8.RuneCountInString(o.Value)
 }
 
 func (o String) Get(i int) Object {
-	if i >= 0 && i < len(o.Value) {
-		return *NewString(string(o.Value[i]))
+	if i < 0 {
+		return *NewString("") // Return empty string for out of bounds
+	}
+	for _, r := range o.Value {
+		if i == 0 {
+			return *NewString(string(r))
+		}
+		i--
 	}
 	return *NewString("") // Return empty string for out of bounds
 }

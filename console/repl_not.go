@@ -8,7 +8,7 @@ import (
 	"github.com/refaktor/rye/env"
 )
 
-func DoRyeRepl(es *env.ProgramState, dialect string, showResults bool, localHist bool, histFile string) {
+func DoRyeRepl(es *env.ProgramState, dialect string, showResults bool, localHist bool, histFile string, initial ...env.Object) {
 	fmt.Println("REPL not available in this build.")
 }
 

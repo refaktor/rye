@@ -273,12 +273,12 @@ var Builtins_bleve = map[string]*env.Builtin{
 
 						item := make(map[string]any)
 
-						item["_id"] = hit.ID
-						// item["_score"] = strconv.Itoa(hit.)
+						item["_id"] = *env.NewString(hit.ID)
+						item["_score"] = *env.NewDecimal(hit.Score)
 
 						hhit, _ := iindex.Document(hit.ID)
 						hhit.VisitFields(func(ff index.Field) {
-							item[ff.Name()] = string(ff.Value())
+							item[ff.Name()] = *env.NewString(string(ff.Value()))
 						})
 
 						data[i] = *env.NewDict(item)

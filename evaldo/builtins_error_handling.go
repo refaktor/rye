@@ -736,6 +736,10 @@ var ErrorHandlingBuiltins = map[string]*env.Builtin{
 	// Tests:
 	// equal { dict { "status" 200 } |ensure\with { -> "status" = 200 } "status check failed" } dict { "status" 200 }
 	// equal { try { dict { "status" 404 } |ensure\with { -> "status" = 200 } "status check failed" } |message? } "status check failed"
+	// equal { 7 |ensure\with ?is-odd "must be odd" } 7
+	// equal { try { 8 |ensure\with ?is-odd "must be odd" } |message? } "must be odd"
+	// equal { 10 |ensure\with fn { x } { is-even x } "must be even" } 10
+	// equal { try { 9 |ensure\with fn { x } { is-even x } "must be even" } |message? } "must be even"
 	// Args:
 	// * value: Value to inject into the validation block
 	// * block: Block that receives the value and returns truthy/falsy result

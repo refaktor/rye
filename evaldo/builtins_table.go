@@ -2197,6 +2197,65 @@ var Builtins_table = map[string]*env.Builtin{
 	},
 
 	// Tests:
+	// equal { table { "status" } { "ok" "err" "ok" "ok" "err" } |count-by 'status |column? "status_count" } { 3 2 }
+	// equal { table { "status" } { "ok" "err" "ok" "ok" "err" } |count-by 'status |column? "status" } { "ok" "err" }
+	// equal { table { "g" "n" } { "a" 1 "a" 2 "b" 3 } |count-by 'g |length? } 2
+	// equal { table { "g" } { "x" "y" "z" } |count-by "g" |column? "g_count" } { 1 1 1 }
+	// Args:
+	// * sheet: Table to group and count.
+	// * columns: Word, String, or Block of column names to group by.
+	//
+	// Returns:
+	// * new Table with one row per group and a count column, sorted by count descending.
+	"count-by": {
+		Effect: env.EffNone,
+		Argsn:  2,
+		Doc:    "Groups a table by the given column(s) and counts rows per group, sorted by count descending.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch spr := arg0.(type) {
+			case env.Table:
+				var cols []string
+				switch col := arg1.(type) {
+				case env.Word:
+					cols = []string{ps.Idx.GetWord(col.Index)}
+				case env.String:
+					cols = []string{col.Value}
+				case env.Block:
+					cols = make([]string, col.Series.Len())
+					for c := range col.Series.S {
+						switch ww := col.Series.S[c].(type) {
+						case env.String:
+							cols[c] = ww.Value
+						case env.Tagword:
+							cols[c] = ps.Idx.GetWord(ww.Index)
+						case env.Word:
+							cols[c] = ps.Idx.GetWord(ww.Index)
+						default:
+							return MakeBuiltinError(ps, "Block must contain only strings or words for column names", "count-by")
+						}
+					}
+				default:
+					return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType, env.BlockType}, "count-by")
+				}
+				if len(cols) == 0 {
+					return MakeBuiltinError(ps, "At least one column is required.", "count-by")
+				}
+				countCol := cols[0] + "_count"
+				aggregations := map[string][]string{cols[0]: {"count"}}
+				aggColsOrder := []string{countCol}
+				res := GroupBy(ps, spr, cols, aggregations, aggColsOrder)
+				if tbl, ok := res.(env.Table); ok {
+					SortByColumnDesc(ps, &tbl, countCol)
+					return tbl
+				}
+				return res
+			default:
+				return MakeArgError(ps, 1, []env.Type{env.TableType}, "count-by")
+			}
+		},
+	},
+
+	// Tests:
 	// equal { table { 'a } { 123 234 345 } |A1 } 123
 	// Args:
 	// * sheet: Table to read from.

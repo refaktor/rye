@@ -79,6 +79,9 @@ var builtins_conditionals = map[string]*env.Builtin{
 	// Tests:
 	// equal  { 10 .when { > 5 } { + 3 } } 13
 	// equal  { 10 .when { < 5 } { + 3 } } 10
+	// equal  { 10 .when ?is-odd { + 3 } } 10
+	// equal  { 11 .when ?is-odd { + 3 } } 14
+	// equal  { 10 .when fn { x } { is-even x } { + 3 } } 13
 	// Args:
 	// * value: Value to inject into both condition and action callables
 	// * condition: Block, function, or builtin that evaluates to a truthy/falsy value with the injected value
@@ -120,6 +123,8 @@ var builtins_conditionals = map[string]*env.Builtin{
 	// Tests:
 	// equal  { 10 .^when { > 5 } { + 3 } } 13
 	// equal  { 10 .^when { < 5 } { + 3 } } 10
+	// equal  { 11 .^when ?is-odd { + 3 } } 14
+	// equal  { 10 .^when fn { x } { is-even x } { + 3 } } 13
 	// Args:
 	// * value: Value to inject into both condition and action callables
 	// * condition: Block, function, or builtin that evaluates to a truthy/falsy value with the injected value
