@@ -169,6 +169,109 @@ var Builtins_table = map[string]*env.Builtin{
 			}
 		},
 	},
+	// Tests:
+	//  equal { range 1 3 |table\by { 'plus10 + 10 , 'plus100 + 100 } |column? "plus10" } { 11 12 13 }
+	//  equal { range 1 3 |table\by { 'plus10 + 10 , 'plus100 + 100 } |column? "plus100" } { 101 102 103 }
+	//  equal { list { 1 2 } |table\by { 'a * 2 , 'b + 5 } |header? } list { "a" "b" }
+	// Args:
+	//  * collection - collection of values (block, list, ...) to build rows from
+	//  * columns - block of alternating column names and comma-separated expressions; each expression is evaluated with the item injected
+	// Returns:
+	//  * new Table with one column per name and one row per collection item
+	// Example:
+	//  files |table\by { 'ext .Ext? , 'bytes .os/file-size }
+	"table\\by": {
+		Effect: env.EffIO,
+		Argsn:  2,
+		Doc:    "Creates a table by evaluating column expressions for each item of a collection, injecting the item into each expression.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			collection, ok := arg0.(env.Collection)
+			if !ok {
+				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.ListType}, "table\\by")
+			}
+			spec, ok := arg1.(env.Block)
+			if !ok {
+				return MakeArgError(ps, 2, []env.Type{env.BlockType}, "table\\by")
+			}
+			if spec.Series.Len() == 0 {
+				return MakeBuiltinError(ps, "Block of column names is empty", "table\\by")
+			}
+
+			parseKey := func(key env.Object) (string, env.Object) {
+				switch k := key.(type) {
+				case env.String:
+					return k.Value, nil
+				case env.Tagword:
+					return ps.Idx.GetWord(k.Index), nil
+				case env.Word:
+					return ps.Idx.GetWord(k.Index), nil
+				case env.Setword:
+					return ps.Idx.GetWord(k.Index), nil
+				default:
+					return "", MakeBuiltinError(ps, fmt.Sprintf("invalid column name %s; column names must be strings, tagwords, words, or setwords", key.Inspect(*ps.Idx)), "table\\by")
+				}
+			}
+
+			resolveBuiltinsInBlock(ps, &spec)
+
+			// Column names are the first token of the block and the first token after each top-level comma.
+			cols := make([]string, 0)
+			for i := 0; i < spec.Series.Len(); {
+				keyStr, keyErr := parseKey(spec.Series.Get(i))
+				if keyErr != nil {
+					return keyErr
+				}
+				cols = append(cols, keyStr)
+				i++
+				for i < spec.Series.Len() {
+					if _, isComma := spec.Series.Get(i).(env.Comma); isComma {
+						i++
+						break
+					}
+					i++
+				}
+			}
+
+			spr := env.NewTable(cols)
+			origSer := ps.Ser
+			defer func() { ps.Ser = origSer }()
+
+			n := collection.Length()
+			for r := 0; r < n; r++ {
+				item := collection.Get(r)
+				ps.Ser = spec.Series
+				ps.Ser.Reset()
+				row := make([]any, len(cols))
+				colIdx := 0
+				injnow := true
+				for ps.Ser.Pos() < ps.Ser.Len() {
+					key := ps.Ser.Pop()
+					keyStr, keyErr := parseKey(key)
+					if keyErr != nil {
+						return keyErr
+					}
+					if colIdx >= len(cols) {
+						return MakeBuiltinError(ps, fmt.Sprintf("unexpected extra column %q", keyStr), "table\\by")
+					}
+					if cols[colIdx] != keyStr {
+						return MakeBuiltinError(ps, fmt.Sprintf("column name %q does not match expected %q", keyStr, cols[colIdx]), "table\\by")
+					}
+					injnow = EvalExpressionInj(ps, item, injnow)
+					if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
+						return ps.Res
+					}
+					row[colIdx] = ps.Res
+					colIdx++
+					injnow = MaybeAcceptComma(ps, item, injnow)
+				}
+				if colIdx != len(cols) {
+					return MakeBuiltinError(ps, fmt.Sprintf("expected %d columns but evaluated %d", len(cols), colIdx), "table\\by")
+				}
+				spr.AddRow(*env.NewTableRow(row, spr))
+			}
+			return *spr
+		},
+	},
 	// WARN: dict seems not to retain order of keys, so columns aren't ordered as in dict
 
 	// Tests:
