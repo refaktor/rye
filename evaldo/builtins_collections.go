@@ -4288,7 +4288,7 @@ var builtins_collection = map[string]*env.Builtin{
 		},
 	},
 
-	// Tests:
+	// Test/s:
 	// equal { x: 1 y: 2 evals\with 10 { + x , * y } } { 11 20 }
 	// equal { x: 1 y: 2 evals\with 100 { + 10 , * 8.9 } } { 110 890.0 }
 	// Args:
@@ -4320,6 +4320,125 @@ var builtins_collection = map[string]*env.Builtin{
 				return *env.NewBlock(*env.NewTSeries(res))
 			default:
 				return MakeArgError(ps, 2, []env.Type{env.BlockType}, "vals\\with")
+			}
+		},
+	},
+
+	// Tests:
+	//  equal { x: 1 y: 2 evals\dict { 'a x 'b y } |-> "a" } 1
+	//  equal { x: 1 y: 2 evals\dict { 'a x 'b y } |-> "b" } 2
+	//  equal { x: 1 y: 2 evals\dict { 'a x 'b y } |type? } 'dict
+	//  equal { x: 1 y: 2 evals\dict { "a" x "b" y } |-> "b" } 2
+	// Args:
+	//  * block - block of alternating keys and expressions; keys may be strings, tagwords, words, or setwords
+	// Returns:
+	//  * dict mapping each key to its evaluated expression
+	"evals\\dict": { // **
+		Effect: env.EffIO,
+		Argsn:  1,
+		Doc:    "Evaluates a block of alternating keys and expressions and returns a dict.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch bloc := arg0.(type) {
+			case env.Block:
+				ser := ps.Ser
+				defer func() { ps.Ser = ser }()
+				ps.Ser = bloc.Series
+				data := make(map[string]any)
+				// res := make([]env.Object, 0) //WWWW
+				for ps.Ser.Pos() < ps.Ser.Len() {
+					key := ps.Ser.Pop()
+					var keyStr string
+					switch k := key.(type) {
+					case env.String:
+						keyStr = k.Value
+					case env.Tagword:
+						keyStr = ps.Idx.GetWord(k.Index)
+					case env.Word:
+						keyStr = ps.Idx.GetWord(k.Index)
+					case env.Setword:
+						keyStr = ps.Idx.GetWord(k.Index)
+					default:
+						return MakeBuiltinError(ps, fmt.Sprintf("invalid key %s at position %d; keys must be strings, tagwords, words, or setwords", key.Inspect(*ps.Idx), ps.Ser.Pos()), "evals\\dict")
+					}
+
+					// ps, injnow = EvalExpressionInj(ps, inj, injnow)
+					EvalExpression_CollectArg(ps, false, false)
+					if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
+						return ps.Res
+					}
+					data[keyStr] = ps.Res
+					// check and raise the flags if needed if true (error) return
+					//if checkFlagsAfterBlock(ps, 101) {
+					//	return ps
+					//}
+					// if return flag was raised return ( errorflag I think would return in previous if anyway)
+					// MaybeAcceptComma(ps, nil, false)
+				}
+				ps.Ser = ser
+				return *env.NewDict(data)
+			default:
+				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.WordType}, "evals\\dict")
+			}
+		},
+	},
+
+	// Tests:
+	//  equal { 12 |evals\dict\with { 'p10 + 10 , 'p100 + 100 } |-> "p10" } 22
+	//  equal { 12 |evals\dict\with { 'p10 + 10 , 'p100 + 100 } |-> "p100" } 112
+	//  equal { x: 1 y: 2 evals\dict\with 10 { 'a + x , 'b * y } |-> "a" } 11
+	//  equal { x: 1 y: 2 evals\dict\with 10 { 'a + x , 'b * y } |-> "b" } 20
+	//  equal { 12 |evals\dict\with { 'p10 + 10 , 'p100 + 100 } |type? } 'dict
+	// Args:
+	//  * value - value injected into each expression
+	//  * block - block of alternating keys and comma-separated expressions; keys may be strings, tagwords, words, or setwords
+	// Returns:
+	//  * dict mapping each key to its evaluated expression
+	"evals\\dict\\with": { // **
+		Effect: env.EffIO,
+		Argsn:  2,
+		Doc:    "Evaluates a block with a value injected into each expression and returns a dict of key/result pairs.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch bloc := arg1.(type) {
+			case env.Block:
+				ser := ps.Ser
+				defer func() { ps.Ser = ser }()
+				ps.Ser = bloc.Series
+				data := make(map[string]any)
+				// res := make([]env.Object, 0) //WWWW
+				injnow := true
+				for ps.Ser.Pos() < ps.Ser.Len() {
+					key := ps.Ser.Pop()
+					var keyStr string
+					switch k := key.(type) {
+					case env.String:
+						keyStr = k.Value
+					case env.Tagword:
+						keyStr = ps.Idx.GetWord(k.Index)
+					case env.Word:
+						keyStr = ps.Idx.GetWord(k.Index)
+					case env.Setword:
+						keyStr = ps.Idx.GetWord(k.Index)
+					default:
+						return MakeBuiltinError(ps, fmt.Sprintf("invalid key %s at position %d; keys must be strings, tagwords, words, or setwords", key.Inspect(*ps.Idx), ps.Ser.Pos()), "evals\\dict")
+					}
+
+					injnow = EvalExpressionInj(ps, arg0, injnow)
+					if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
+						return ps.Res
+					}
+					data[keyStr] = ps.Res
+					injnow = MaybeAcceptComma(ps, arg0, injnow)
+					// check and raise the flags if needed if true (error) return
+					//if checkFlagsAfterBlock(ps, 101) {
+					//	return ps
+					//}
+					// if return flag was raised return ( errorflag I think would return in previous if anyway)
+					// MaybeAcceptComma(ps, nil, false)
+				}
+				ps.Ser = ser
+				return *env.NewDict(data)
+			default:
+				return MakeArgError(ps, 1, []env.Type{env.BlockType, env.WordType}, "evals\\dict")
 			}
 		},
 	},
