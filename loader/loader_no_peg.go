@@ -2377,36 +2377,40 @@ func enhanceErrorMessageNoPEG(tok NoPEGToken, err error, input string, filePath 
 	return bu.String()
 }
 
-// LoadString loads a string using the non-PEG parser with a program state
+// LoadString loads a string using the non-PEG parser with a program state.
+// When code signing is active (or sig is true), the input must carry a valid
+// final ;ryesig trailer line. Use LoadStringTrusted only for internal,
+// compiler-generated code that is not externally supplied.
 func LoadString(input string, sig bool, ps *env.ProgramState) env.Object {
-	if sig {
-		signed := checkCodeSignature(input)
-		if signed == -1 {
-			return *env.NewError("Signature not found")
-		} else if signed == -2 {
-			return *env.NewError("Invalid signature")
-		}
+	if err := checkCodeSignatureInput(input, sig); err != nil {
+		return *env.NewError(err.Error())
 	}
-
-	input = removeBangLine(input)
-
-	return LoadStringNEWNoPEG(input, false, ps)
+	return LoadStringNEWNoPEGTrusted(input, ps)
 }
 
-// LoadStringNoPEG loads a string using the non-PEG parser
+// LoadStringTrusted loads Rye code without code-signature verification.
+// It must only be used for trusted internal code.
+func LoadStringTrusted(input string, ps *env.ProgramState) env.Object {
+	return LoadStringNEWNoPEGTrusted(input, ps)
+}
+
+// LoadStringNoPEG loads a string using the non-PEG parser.
+// When code signing is active (or sig is true), the input must carry a valid
+// final ;ryesig trailer line.
 func LoadStringNoPEG(input string, sig bool) (env.Object, *env.Idxs) {
+	if err := checkCodeSignatureInput(input, sig); err != nil {
+		InitIndex()
+		return *env.NewError(err.Error()), wordIndex
+	}
+	return LoadStringNoPEGTrusted(input)
+}
+
+// LoadStringNoPEGTrusted loads Rye code without code-signature verification.
+// It must only be used for trusted internal code.
+func LoadStringNoPEGTrusted(input string) (env.Object, *env.Idxs) {
 	InitIndex()
 	wordIndexMutex.Lock()
 	defer wordIndexMutex.Unlock()
-
-	if sig {
-		signed := checkCodeSignature(input)
-		if signed == -1 {
-			return *env.NewError("Signature not found"), wordIndex
-		} else if signed == -2 {
-			return *env.NewError("Invalid signature"), wordIndex
-		}
-	}
 
 	input = removeBangLine(input)
 
@@ -2433,18 +2437,19 @@ func LoadStringNoPEG(input string, sig bool) (env.Object, *env.Idxs) {
 	return val.(env.Block), wordIndex
 }
 
-// LoadStringNEWNoPEG loads a string using the non-PEG parser with a program state
-// This version injects LocationNodes during parsing for better error reporting
+// LoadStringNEWNoPEG loads a string using the non-PEG parser with a program state.
+// This version injects LocationNodes during parsing for better error reporting.
+// When code signing is active (or sig is true), the input must carry a valid
+// final ;ryesig trailer line.
 func LoadStringNEWNoPEG(input string, sig bool, ps *env.ProgramState) env.Object {
-	if sig {
-		signed := checkCodeSignature(input)
-		if signed == -1 {
-			return *env.NewError("Signature not found")
-		} else if signed == -2 {
-			return *env.NewError("Invalid signature")
-		}
+	if err := checkCodeSignatureInput(input, sig); err != nil {
+		return *env.NewError(err.Error())
 	}
+	return LoadStringNEWNoPEGTrusted(input, ps)
+}
 
+// LoadStringNEWNoPEGTrusted is the unchecked parser used for trusted internal code.
+func LoadStringNEWNoPEGTrusted(input string, ps *env.ProgramState) env.Object {
 	input = removeBangLine(input)
 	input = "{ " + input + "\n}"
 

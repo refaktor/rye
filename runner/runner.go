@@ -64,9 +64,6 @@ var (
 	// HTTP options
 	HttpPort = flag.String("http", "", "Start Rye in HTTP REPL mode on specified port (localhost only)")
 
-	// Code signing options
-	CodeSigEnforced = flag.Bool("codesig", false, "Enforce code signature verification")
-
 	// Unshare options (Linux only) - namespace isolation via re-exec
 	UnshareEnabled = flag.Bool("unshare", false, "Run script in isolated Linux namespaces via re-exec (Linux only)")
 	UnshareFs      = flag.Bool("unshare-fs", true, "Isolate filesystem when using --unshare (bind-mounts current dir read-only as /app)")
@@ -358,7 +355,7 @@ func DoMain(regfn func(*env.ProgramState) error) {
 		os.Setenv("RYE_SCENARIO_FILE", *ScenarioFile)
 	}
 
-	// PARENT RE-EXEC: If --unshare is requested (via CLI flag or .ryesec policy),
+	// PARENT RE-EXEC: If --unshare is requested via CLI flag,
 	// re-exec this process inside Linux namespaces now, before any interpreter
 	// setup. DoReexecInUnshare never returns - it waits for the child and exits.
 	if !IsUnshareChild() {
@@ -368,17 +365,6 @@ func DoMain(regfn func(*env.ProgramState) error) {
 			Net: *UnshareNet,
 			Pid: *UnsharePid,
 			Uts: *UnshareUts,
-		}
-		// Also check .ryesec in the script directory for unshare policy.
-		if !shouldUnshare {
-			args := flag.Args()
-			if len(args) > 0 {
-				scriptDir := filepath.Dir(args[0])
-				if polEnabled, polCfg, ok := peekUnsharePolicy(scriptDir); ok && polEnabled {
-					shouldUnshare = true
-					uCfg = polCfg
-				}
-			}
 		}
 		if shouldUnshare {
 			DoReexecInUnshare(uCfg) // never returns
@@ -409,16 +395,16 @@ func DoMain(regfn func(*env.ProgramState) error) {
 	code := ctxCode + " " + doCode
 
 	if Option_Embed_Main {
-		main_rye_file("buildtemp/main.rye", false, true, false, *console, code, *lang, regfn, *stin)
+		main_rye_file("buildtemp/main.rye", true, false, *console, code, *lang, regfn, *stin)
 	} else {
 		// Check for --help flag
 		if flag.NFlag() == 0 && flag.NArg() == 0 {
 			if Option_Embed_Main {
 				fmt.Println("CASE OPT EMBED MAIN 2")
-				main_rye_file("buildtemp/main.rye", false, true, false, *console, code, *lang, regfn, *stin)
+				main_rye_file("buildtemp/main.rye", true, false, *console, code, *lang, regfn, *stin)
 			} else if Option_Do_Main {
 				ryeFile := dotsToMainRye(".")
-				main_rye_file(ryeFile, false, true, false, *console, code, *lang, regfn, *stin)
+				main_rye_file(ryeFile, true, false, *console, code, *lang, regfn, *stin)
 			} else {
 				main_rye_repl(os.Stdin, os.Stdout, true, false, *lang, code, regfn)
 			}
@@ -439,14 +425,14 @@ func DoMain(regfn func(*env.ProgramState) error) {
 				if args[0] == "cont" || args[0] == "continue" {
 					fmt.Println("[continuing...]")
 					ryeFile := findLastConsoleSave()
-					main_rye_file(ryeFile, false, true, false, true, code, *lang, regfn, *stin)
+					main_rye_file(ryeFile, true, false, true, code, *lang, regfn, *stin)
 				} else if args[0] == "shell" {
 					main_rysh()
 				} else if args[0] == "rwk" {
-					main_ryk()
+					main_ryk(regfn)
 				} else if args[0] == "here" {
 					if *do != "" {
-						main_rye_file("", false, true, true, *console, code, *lang, regfn, *stin)
+						main_rye_file("", true, true, *console, code, *lang, regfn, *stin)
 					} else {
 						main_rye_repl(os.Stdin, os.Stdout, true, true, *lang, code, regfn)
 					}
@@ -458,11 +444,11 @@ func DoMain(regfn func(*env.ProgramState) error) {
 					main_rye_http_repl(*HttpPort, ryeFile, code, *lang, regfn)
 				} else {
 					ryeFile := dotsToMainRye(args[0])
-					main_rye_file(ryeFile, false, true, false, *console, code, *lang, regfn, *stin)
+					main_rye_file(ryeFile, true, false, *console, code, *lang, regfn, *stin)
 				}
 			} else {
 				if *do != "" || *sdo != "" {
-					main_rye_file("", false, true, false, *console, code, *lang, regfn, *stin)
+					main_rye_file("", true, false, *console, code, *lang, regfn, *stin)
 				} else {
 					if *HttpPort != "" {
 						main_rye_http_repl(*HttpPort, "", code, *lang, regfn)
@@ -559,7 +545,7 @@ func dotsToMainRye(ryeFile string) string {
 // main for awk like functionality with rye language
 //
 
-func main_ryk() {
+func main_ryk(regfn func(*env.ProgramState) error) {
 	// Add panic recovery
 	defer func() {
 		if r := recover(); r != nil {
@@ -567,6 +553,20 @@ func main_ryk() {
 			debug.PrintStack()
 		}
 	}()
+
+	// Initialize program state and apply the security policy before parsing any
+	// command-line or preload Rye code.
+	bootstrap, bootstrapIdx := loader.LoadStringNoPEGTrusted("")
+	es := env.NewProgramStateOLD(bootstrap.(env.Block).Series, bootstrapIdx)
+	registerAllBuiltins(es)
+	if err := regfn(es); err != nil {
+		fmt.Println(err.Error())
+		return
+	}
+	if security.CodeSigningActive() {
+		fmt.Fprintln(os.Stderr, "FATAL: code signing is enforced; ryk mode is disabled")
+		os.Exit(1)
+	}
 
 	argIdx := 2
 	ignore := 0
@@ -588,9 +588,11 @@ func main_ryk() {
 	}
 
 	block, genv := loader.LoadStringNoPEG(input, false)
-	//block, genv := loader.LoadString("{ }", false)
-	es := env.NewProgramStateOLD(block.(env.Block).Series, genv)
-	registerAllBuiltins(es)
+	if blockErr, ok := block.(env.Error); ok {
+		handleError(fmt.Errorf("%s", blockErr.Message), "parsing ryk preload", true)
+		return
+	}
+	es = env.AddToProgramState(es, block.(env.Block).Series, genv)
 	evaldo.Eval(es)
 
 	if len(os.Args) >= 4 {
@@ -776,6 +778,10 @@ func main_rye_http_repl(port string, file string, code string, lang string, regf
 			fmt.Println(err.Error())
 			return
 		}
+		if security.CodeSigningActive() {
+			fmt.Fprintln(os.Stderr, "FATAL: code signing is enforced; HTTP REPL mode is disabled")
+			os.Exit(1)
+		}
 
 		// Apply declared-effects mode and scenario preload if requested.
 		if err := applyEffectFlags(ps); err != nil {
@@ -783,8 +789,8 @@ func main_rye_http_repl(port string, file string, code string, lang string, regf
 			return
 		}
 		if scFile := os.Getenv("RYE_SCENARIO_FILE"); scFile != "" {
-			if content, err := os.ReadFile(scFile); err == nil {
-				blk := loader.LoadString(string(content), security.CurrentCodeSigEnabled, ps)
+			if scContent, err := os.ReadFile(scFile); err == nil {
+				blk := loader.LoadString(string(scContent), false, ps)
 				if b, ok := blk.(env.Block); ok {
 					ser := ps.Ser
 					ps.Ser = b.Series
@@ -796,7 +802,11 @@ func main_rye_http_repl(port string, file string, code string, lang string, regf
 		}
 
 		// Load the file content plus any additional code
-		block := loader.LoadString(" "+content+"\n"+code, security.CurrentCodeSigEnabled, ps)
+		input := content
+		if strings.TrimSpace(code) != "" {
+			input = input + "\n" + code
+		}
+		block := loader.LoadString(input, false, ps)
 		switch val := block.(type) {
 		case env.Block:
 			ps = env.AddToProgramStateNEWWithLocation(ps, &val, ps.Idx)
@@ -819,14 +829,24 @@ func main_rye_http_repl(port string, file string, code string, lang string, regf
 			return
 		}
 	} else {
-		// No file, just initialize with code (original behavior)
-		block, genv := loader.LoadStringNoPEG(code, false)
-		es = env.NewProgramStateOLD(block.(env.Block).Series, genv)
+		// No file: initialize program state and apply policy before parsing code.
+		bootstrap, bootstrapIdx := loader.LoadStringNoPEGTrusted("")
+		es = env.NewProgramStateOLD(bootstrap.(env.Block).Series, bootstrapIdx)
 		registerAllBuiltins(es)
 		if err := regfn(es); err != nil {
 			fmt.Println(err.Error())
 			return
 		}
+		if security.CodeSigningActive() {
+			fmt.Fprintln(os.Stderr, "FATAL: code signing is enforced; HTTP REPL mode is disabled")
+			os.Exit(1)
+		}
+		block, genv := loader.LoadStringNoPEG(code, false)
+		if blockErr, ok := block.(env.Error); ok {
+			fmt.Println(util.TermError(blockErr.Message))
+			return
+		}
+		es = env.AddToProgramState(es, block.(env.Block).Series, genv)
 
 		if lang == "eyr" {
 			es.Dialect = env.EyrDialect
@@ -1028,7 +1048,7 @@ func main_rye_http_repl(port string, file string, code string, lang string, regf
 	}
 }
 
-func main_rye_file(file string, sig bool, subc bool, here bool, interactive bool, code string, lang string, regfn func(*env.ProgramState) error, stin string) {
+func main_rye_file(file string, subc bool, here bool, interactive bool, code string, lang string, regfn func(*env.ProgramState) error, stin string) {
 	// Add defer to recover from panics
 	// Not sure if this makes anything better, just confuses the error message on real panic
 	//defer func() {
@@ -1047,11 +1067,6 @@ func main_rye_file(file string, sig bool, subc bool, here bool, interactive bool
 	} else {
 		defer logFile.Close()
 		log.SetOutput(logFile)
-	}
-
-	// Override sig parameter with CodeSigEn flag if it's set
-	if *CodeSigEnforced {
-		sig = true
 	}
 
 	// Store the script directory for code signing auto-enforcement
@@ -1161,14 +1176,20 @@ func main_rye_file(file string, sig bool, subc bool, here bool, interactive bool
 		return
 	}
 	if scFile := os.Getenv("RYE_SCENARIO_FILE"); scFile != "" {
-		if content, err := os.ReadFile(scFile); err == nil {
-			blk := loader.LoadString(string(content), security.CurrentCodeSigEnabled, ps)
-			if b, ok := blk.(env.Block); ok {
+		if scContent, err := os.ReadFile(scFile); err == nil {
+			blk := loader.LoadString(string(scContent), false, ps)
+			switch b := blk.(type) {
+			case env.Block:
 				ser := ps.Ser
 				ps.Ser = b.Series
 				evaldo.EvalBlockInj(ps, nil, true)
 				evaldo.MaybeDisplayFailureOrError2(ps, ps.Idx, "scenario preload", true, true)
 				ps.Ser = ser
+			case env.Error:
+				if security.CodeSigningActive() {
+					fmt.Fprintln(os.Stderr, util.TermError("scenario preload: "+b.Message))
+					os.Exit(1)
+				}
 			}
 		}
 	}
@@ -1188,11 +1209,19 @@ func main_rye_file(file string, sig bool, subc bool, here bool, interactive bool
 				fmt.Println("Could not read .rye-here file")
 			} else {
 				inputH := string(content)
-				block := loader.LoadString(inputH, security.CurrentCodeSigEnabled, ps)
-				block1 := block.(env.Block)
-				ps = env.AddToProgramStateNEWWithLocation(ps, &block1, ps.Idx)
-				evaldo.EvalBlockInj(ps, nil, false)
-				evaldo.MaybeDisplayFailureOrError2(ps, ps.Idx, "main rye file", true, true)
+				block := loader.LoadString(inputH, false, ps)
+				switch block1 := block.(type) {
+				case env.Block:
+					ps = env.AddToProgramStateNEWWithLocation(ps, &block1, ps.Idx)
+					evaldo.EvalBlockInj(ps, nil, false)
+					evaldo.MaybeDisplayFailureOrError2(ps, ps.Idx, "main rye file", true, true)
+				case env.Error:
+					if security.CodeSigningActive() {
+						fmt.Fprintln(os.Stderr, util.TermError(".rye-here: "+block1.Message))
+						os.Exit(1)
+					}
+					fmt.Println(util.TermError(block1.Message))
+				}
 			}
 		} else {
 			fmt.Println("There was no `here` file.")
@@ -1205,7 +1234,15 @@ func main_rye_file(file string, sig bool, subc bool, here bool, interactive bool
 	//ES = ps
 	// evaldo.ShowResults = false
 
-	block := loader.LoadString(" "+content+"\n"+code, security.CurrentCodeSigEnabled, ps)
+	input := content
+	if strings.TrimSpace(code) != "" {
+		if security.CodeSigningActive() {
+			fmt.Fprintln(os.Stderr, "FATAL: code signing is enforced; -do/-sdo/-ctx code cannot be appended to a signed script")
+			os.Exit(1)
+		}
+		input = input + "\n" + code
+	}
+	block := loader.LoadString(input, false, ps)
 	switch val := block.(type) {
 	case env.Block:
 
@@ -1242,6 +1279,10 @@ func main_rye_file(file string, sig bool, subc bool, here bool, interactive bool
 		}
 
 		if interactive {
+			if security.CodeSigningActive() {
+				fmt.Fprintln(os.Stderr, "FATAL: code signing is enforced; interactive console is disabled")
+				os.Exit(1)
+			}
 			ryeconsole.DoRyeRepl(ps, "rye", evaldo.ShowResults, *localhist, *histfile)
 		} else {
 			if file == "" && evaldo.ShowResults { // TODO -- move this to some instance ... to ProgramState? or is more of a ReplState?
@@ -1250,6 +1291,10 @@ func main_rye_file(file string, sig bool, subc bool, here bool, interactive bool
 		}
 
 	case env.Error:
+		if security.CodeSigningActive() {
+			fmt.Fprintln(os.Stderr, util.TermError(val.Message))
+			os.Exit(1)
+		}
 		if evaldo.ProductionMode {
 			os.Exit(1)
 		}
@@ -1353,12 +1398,16 @@ func main_rye_repl(_ io.Reader, _ io.Writer, subc bool, here bool, lang string, 
 	//	fmt.Println("There was no profile.")
 	//}
 
-	block, genv := loader.LoadStringNoPEG("", false)
+	block, genv := loader.LoadStringNoPEGTrusted("")
 	es := env.NewProgramStateOLD(block.(env.Block).Series, genv)
 	registerAllBuiltins(es)
 	if err := regfn(es); err != nil {
 		fmt.Println(err.Error())
 		return
+	}
+	if security.CodeSigningActive() {
+		fmt.Fprintln(os.Stderr, "FATAL: code signing is enforced; interactive REPL is disabled. Run a signed script file.")
+		os.Exit(1)
 	}
 	// Apply declared-effects mode and scenario preload for the REPL too.
 	if err := applyEffectFlags(es); err != nil {
@@ -1655,6 +1704,10 @@ func processTemplate(file string, regfn func(*env.ProgramState) error) {
 	if err := regfn(ps); err != nil {
 		fmt.Println(err.Error())
 		return
+	}
+	if security.CodeSigningActive() {
+		fmt.Fprintln(os.Stderr, "FATAL: code signing is enforced; template mode is disabled")
+		os.Exit(1)
 	}
 
 	// Regular expression to find {{ ... }} blocks (with (?s) flag to match across multiple lines)

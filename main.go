@@ -50,42 +50,37 @@ func main() {
 
 	supportscolor.Stdout()
 	runner.DoMain(func(ps *env.ProgramState) error {
-		// Get script directory from runner
-		scriptDir := runner.GetScriptDirectory()
-
 		// Build CLI-based policy (lowest priority)
 		cliPolicy := buildCLIPolicy()
 
 		// Load security policy with proper precedence:
 		// 1. Embedded policy (compiled into binary) - highest priority
-		// 2. System policy (/etc/rye/mandatory.yaml)
-		// 3. Local policy (.ryesec in script directory)
-		// 4. CLI flags - lowest priority
-		policy, err := security.LoadSecurityPolicy(scriptDir, cliPolicy)
+		// 2. System policy (/etc/rye/mandatory.yaml or security.yaml)
+		// 3. CLI flags - lowest priority (code signing cannot be enabled via CLI)
+		policy, err := security.LoadSecurityPolicy(ps.ScriptPath, cliPolicy)
 		if err != nil {
 			// Policy file exists but is insecure or malformed - this is FATAL
 			fmt.Fprintf(os.Stderr, "FATAL: Security policy error: %v\n", err)
 			os.Exit(1)
 		}
 
-		// If we have an embedded or system policy, validate the script path
-		if policy.Source == security.PolicySourceEmbedded || policy.Source == security.PolicySourceSystem {
-			if ps.ScriptPath != "" {
-				if err := policy.ValidateScriptPath(ps.ScriptPath); err != nil {
-					fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
-					os.Exit(1)
-				}
+		// Validate the script path whenever the selected policy restricts it.
+		if len(policy.AllowedScriptPaths) > 0 {
+			if err := policy.ValidateScriptPath(ps.ScriptPath); err != nil {
+				fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
+				os.Exit(1)
 			}
 		}
 
 		// Apply the security policy. Landlock is fail-closed: if it was requested
 		// but cannot be applied, the process must not continue unconfined.
 		if err := security.ApplySecurityPolicy(policy); err != nil {
-			if policy.Mandatory || policy.Source == security.PolicySourceEmbedded || policy.Landlock.Enabled {
+			if policy.Mandatory || policy.Source == security.PolicySourceEmbedded ||
+				policy.Landlock.Enabled || policy.CodeSig.Enforced || security.RequireCodeSigning() {
 				fmt.Fprintf(os.Stderr, "FATAL: Failed to apply security policy: %v\n", err)
 				os.Exit(1)
 			}
-			// For other non-landlock policies, warn but continue.
+			// For other non-mandatory non-codesig policies, warn but continue.
 			fmt.Fprintf(os.Stderr, "Warning: Failed to apply security policy: %v\n", err)
 		}
 
@@ -122,11 +117,6 @@ func buildCLIPolicy() *security.SecurityPolicy {
 				}
 			}
 		}
-	}
-
-	// Code signing from CLI flags
-	if *runner.CodeSigEnforced {
-		policy.CodeSig.Enforced = true
 	}
 
 	// Unshare from CLI flags (records the intent; actual re-exec happens in DoMain)

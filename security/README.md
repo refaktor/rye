@@ -1,19 +1,27 @@
 # Security Package
 
-This package provides security features for Rye: 
+This package provides security features for Rye:
 
-* system call filtering *seccomp* (on Linux), 
-* filesystem access control *landlock* (on Linux)
-* code signing verification
+* system call filtering — **seccomp** (Linux)
+* filesystem access control — **landlock** (Linux)
+* code signing verification — **Ed25519**
 
 ## Unified Security Policy
 
 All security features are configured through a policy system. Policies can come from:
 
-1. **Embedded** (compiled into binary) - highest priority, cannot be bypassed
-2. **System** (`/etc/rye/mandatory.yaml`) - must be root-owned
-3. **Local** (`.ryesec` in script directory) - must be root-owned
-4. **CLI flags** - lowest priority
+1. **Embedded** (compiled into the binary) — highest priority, cannot be bypassed
+2. **System global lock** (`/etc/rye/mandatory.yaml`) — applies to every Rye invocation
+3. **System scoped policies** (`/etc/rye/policies/*.yaml`) — apply only to matching projects/scripts
+4. **System global default** (`/etc/rye/security.yaml`) — applies when no scoped policy matches
+5. **CLI flags** — lowest priority, development features only (code signing cannot be enabled via CLI)
+
+Local `.ryesec` files are **not** loaded as policy. Their directory is usually user-writable,
+so a non-root user could remove or replace them. Use an embedded or root-owned system policy
+for any enforcement.
+
+An existing but insecure or malformed system policy is a fatal error. Rye does not silently
+fall back to a weaker policy.
 
 ### Policy File Format
 
@@ -36,26 +44,132 @@ landlock:
 
 codesig:
   enforced: true
-  public_keys:         # Inline keys (hex-encoded Ed25519)
+  public_keys:         # Inline keys (hex-encoded Ed25519, 32 bytes)
     - "827ba5f0..."
-  public_keys_file: "/etc/rye/trusted_keys"  # Or load from file
+  public_keys_file: "/etc/rye/trusted_keys"  # Optional additional keys
 
 mandatory: true        # Cannot be relaxed by CLI flags
 ```
 
-### Security Requirements for Policy Files
+Policy files and key files must be owned by root and not writable by group or others.
+Their directories must also be root-owned and not group/other writable.
 
-Policy files (`.ryesec`, `/etc/rye/*.yaml`, key files) must be:
-- **Owned by root** (uid 0)
-- **Not writable by group or others** (mode 644 or stricter)
+## Locked Code-Signing Build (`require_codesig`)
 
-If these requirements are not met, Rye will **refuse to run**.
+For production, build a binary that always enforces code signing using a compiled-in
+policy and inline public keys. This mode cannot be disabled by flags, environment
+variables, local files, or the REPL.
 
-## Components
+```yaml
+# policy.yaml
+version: "1.0"
+codesig:
+  enforced: true
+  public_keys:
+    - "<64-hex-char-ed25519-public-key>"
+mandatory: true
+```
 
-### Seccomp (System Call Filtering)
+```bash
+go run cmd/ryesecgen/main.go \
+  -input policy.yaml \
+  -output security/policy_embedded_gen.go
 
-Restricts which system calls the process can make.
+./build_secure -policy policy.yaml -require-codesig -output rye-locked
+```
+
+`require_codesig` has compile-time checks:
+
+- the generated embedded policy must exist;
+- it must enforce `codesig`;
+- it must contain at least one inline public key.
+
+At runtime, locked builds reject unsigned code, ignore non-embedded policies, disable
+interactive REPL/HTTP/template/ryk modes and appended `-do`/`-sdo`/`-ctx` code, and
+enforce signatures on scripts, imports, scenario files, and `.rye-here` files. Failures
+exit with a non-zero status.
+
+## Script Signature Format
+
+A signed script must end with a trailer line:
+
+```
+; Your Rye script here
+print "Hello"
+;ryesig <128-hex-char-ed25519-signature>
+```
+
+The signed payload is the **exact byte content before the line separator preceding the
+trailer line**. No whitespace trimming is performed. Any change to the script bytes
+invalidates the signature, and no code may follow the trailer line (only an optional
+final newline is allowed).
+
+`cmd/ryesig` can generate keys, sign scripts, verify signatures, and check trailers.
+
+## Code Signing Activation
+
+### Embedded / locked (recommended)
+
+Use `-tags "embed_security,require_codesig"` (or `build_secure -require-codesig`)
+with inline keys as shown above. Install the resulting binary root-owned.
+
+### System-wide policy
+
+Global lock for all Rye scripts on the machine:
+
+```bash
+sudo install -d -o root -g root -m 0755 /etc/rye
+sudo install -o root -g root -m 0644 policy.yaml /etc/rye/mandatory.yaml
+sudo install -o root -g root -m 0644 trusted_keys /etc/rye/trusted_keys
+```
+
+Global default used only when no scoped policy matches:
+
+```bash
+sudo install -o root -g root -m 0644 default-policy.yaml /etc/rye/security.yaml
+```
+
+### Scoped system policies for specific projects/scripts
+
+Put policy files in `/etc/rye/policies/` with an `applies_to` list. Entries are
+canonicalized and matched as either an exact script file or a directory prefix on a
+path-component boundary (so `/opt/app` does not match `/opt/app-evil`). Symlinks are
+resolved before matching.
+
+```bash
+sudo install -d -o root -g root -m 0755 /etc/rye/policies
+sudo tee /etc/rye/policies/payments.yaml >/dev/null <<'EOF'
+version: "1.0"
+description: "Payments project scripts"
+
+applies_to:
+  - "/opt/payments"
+  - "/srv/ops/deploy-payments.rye"
+
+codesig:
+  enforced: true
+  public_keys:
+    - "<64-hex-ed25519-public-key>"
+mandatory: true
+EOF
+sudo chown root:root /etc/rye/policies/payments.yaml
+sudo chmod 644 /etc/rye/policies/payments.yaml
+```
+
+Rules:
+
+- `/etc/rye/mandatory.yaml` overrides all scoped policies and applies globally.
+- In `/etc/rye/policies/`, the matching policy with the longest canonical `applies_to`
+  path wins. Equal-specificity matches are rejected as ambiguous.
+- Scoped policies only apply when a script path is present. REPL/`-do`/stdin have no
+  script path, so only global policies affect them.
+- All entries in `/etc/rye/policies/` are parsed and checked; an insecure or malformed
+  policy is fatal, even if it does not match the current script.
+- `applies_to` is only accepted in `/etc/rye/policies/`; global files must not set it.
+
+If `public_keys_file` is used, keys from the file are appended to inline keys.
+
+## Seccomp
 
 | Profile | Description |
 |---------|-------------|
@@ -64,132 +178,25 @@ Restricts which system calls the process can make.
 
 | Action | Behavior |
 |--------|----------|
-| `errno` | Return EPERM (allows graceful handling) |
-| `kill` | Terminate immediately (most secure) |
-| `trap` | Send SIGSYS (debugging) |
+| `errno` | Return EPERM |
+| `kill` | Terminate immediately |
+| `trap` | Send SIGSYS |
 | `log` | Log but allow (debugging only) |
 
-### Landlock (Filesystem Access Control)
-
-Restricts which files/directories the process can access.
+## Landlock
 
 | Profile | Description |
 |---------|-------------|
 | `readonly` | Read-only access to specified paths |
 | `readexec` | Read and execute access |
-| `custom` | Per-path permissions: `r` (read), `w` (write), `x` (execute) |
+| `custom` | Per-path permissions: `r`, `w`, `x` |
 
-### Code Signing
+## Threat Model
 
-Verifies that scripts are signed by trusted keys.
+Code signing controls which external Rye code a trusted binary will parse/evaluate.
+It does not sandbox a signed script, and it cannot stop a non-root user from running
+other tools or a separately built Rye binary. For untrusted users, combine locked
+code-signing builds with OS execution controls (AppArmor/SELinux, allowlisted
+binaries, containers, read-only root) and seccomp/Landlock.
 
-**Public keys can be specified:**
-- Inline in the policy (`public_keys` array)
-- In a separate file (`public_keys_file` - must be root-owned)
-
-**Script signature format:**
-```
-; Your Rye script here
-print "Hello"
-;ryesig <hex-encoded-ed25519-signature>
-```
-
-## Usage
-
-### Option 1: Embedded Binary (Recommended for Production)
-
-```bash
-# Create security policy
-cat > security.yaml << 'EOF'
-version: "1.0"
-seccomp:
-  enabled: true
-  profile: strict
-  action: kill
-landlock:
-  enabled: true
-  profile: readonly
-mandatory: true
-EOF
-
-# Generate embedded policy code
-go run cmd/ryesecgen/main.go -input security.yaml
-
-# Build with embedded policy
-go build -tags "embed_security,seccomp,landlock" -o myapp
-```
-
-### Option 2: Per-Application Policy (.ryesec)
-
-```bash
-# Create policy in application directory
-sudo cat > /opt/myapp/.ryesec << 'EOF'
-version: "1.0"
-seccomp:
-  enabled: true
-  profile: strict
-  action: kill
-mandatory: true
-EOF
-
-sudo chown root:root /opt/myapp/.ryesec
-sudo chmod 644 /opt/myapp/.ryesec
-
-# Run with policy auto-applied
-rye /opt/myapp/main.rye
-```
-
-### Option 3: System-Wide Policy
-
-```bash
-sudo mkdir -p /etc/rye
-sudo cat > /etc/rye/mandatory.yaml << 'EOF'
-version: "1.0"
-seccomp:
-  enabled: true
-  profile: readonly
-  action: errno
-mandatory: true
-EOF
-
-sudo chown root:root /etc/rye/mandatory.yaml
-sudo chmod 644 /etc/rye/mandatory.yaml
-
-# All Rye scripts now run with this policy
-rye any_script.rye
-```
-
-### Option 4: CLI Flags (Development Only)
-
-```bash
-# These can be overridden by policy files
-rye -seccomp-profile=strict -landlock script.rye
-```
-
-## Building with Security Support
-
-```bash
-# Full security support
-go build -tags "seccomp,landlock"
-
-# With embedded policy
-go build -tags "embed_security,seccomp,landlock"
-
-# Or use the build script
-./build_secure -policy security.yaml -output myapp
-```
-
-## Signing Scripts
-
-```rye
-; Generate keys
-ed25519-generate-keys |set! { pub priv }
-
-; Save public key (add to policy)
-pub |encode-to\hex |print
-
-; Sign a script
-script-content: read %myscript.rye
-signature: script-content priv |sign |encode-to\hex
-; Append ";ryesig " + signature to the script
-```
+Private signing keys must never be stored on the runtime host.

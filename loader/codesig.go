@@ -1,37 +1,36 @@
-//go:build !tinygo && !no_baseio
-// +build !tinygo,!no_baseio
+//go:build !tinygo
+// +build !tinygo
 
 package loader
 
 import (
-	"encoding/hex"
 	"fmt"
-	"strings"
 
 	"github.com/refaktor/rye/security"
 )
 
-func checkCodeSignature(content string) int {
-	parts := strings.SplitN(content, ";ryesig ", 2)
-	content = strings.TrimSpace(parts[0])
-	if len(parts) != 2 {
-		fmt.Println("\x1b[33m" + "No rye signature found. Exiting." + "\x1b[0m")
-		return -1
+// checkCodeSignatureInput enforces code signing when either explicitly requested
+// (for example by the load\sig builtin) or enabled by policy/build lock.
+func checkCodeSignatureInput(input string, requested bool) error {
+	if !requested && !security.CodeSigningActive() {
+		return nil
 	}
+	return verifyCodeSignature(input)
+}
 
-	signature := parts[1]
-	sig := strings.TrimSpace(signature)
-	bsig, err := hex.DecodeString(sig)
+func verifyCodeSignature(content string) error {
+	payload, signature, err := extractCodeSignature(content)
 	if err != nil {
-		fmt.Println("\x1b[33m" + "Invalid signature format: " + err.Error() + "\x1b[0m")
-		return -2
+		return err
 	}
-
-	// Verify the signature using the security package
-	if security.VerifySignature([]byte(content), bsig) {
-		return 1 // Signature is valid
+	if !security.VerifySignature(payload, signature) {
+		return fmt.Errorf("code signature is not valid with any trusted public key")
 	}
+	return nil
+}
 
-	fmt.Println("\x1b[33m" + "Rye signature is not valid with any trusted public key! Exiting." + "\x1b[0m")
-	return -2
+// extractCodeSignature uses the shared signature format parser so the loader
+// and signing tool can never drift apart.
+func extractCodeSignature(content string) ([]byte, []byte, error) {
+	return security.ParseCodeSignature(content)
 }

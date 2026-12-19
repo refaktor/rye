@@ -2978,7 +2978,7 @@ func executeInitializationCode(ps *env.ProgramState) {
 	initState.Ctx = ps.Ctx
 	initState.PCtx = ps.PCtx
 	initState.Gen = ps.Gen
-	block := loader.LoadString(initCode, false, initState)
+	block := loader.LoadStringTrusted(initCode, initState)
 	if loadedBlock, ok := block.(env.Block); ok {
 		initState.Ser = loadedBlock.Series
 		Eval(initState)
