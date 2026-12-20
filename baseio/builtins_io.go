@@ -20,7 +20,6 @@ import (
 	"gopkg.in/gomail.v2"
 
 	"net/http"
-	//	"net/http/cgi"
 
 	"github.com/jlaffaye/ftp"
 )

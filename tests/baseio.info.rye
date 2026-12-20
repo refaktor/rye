@@ -114,11 +114,11 @@ section "Runtime and Process Integration" "Saving state, loading scripts, proces
 	}
 
 	group "scmd\\capture"
-	"Execute a shell command and capture the output, return it as string"
+	"Executes a shell command and returns its captured stdout. On failure, returns an error containing stderr or the process error."
 	{
 		argsn 1
 		arg `cmd: Shell command string to execute and capture output`
-		returns `string containing captured stdout (stderr on error)`
+		returns `string containing captured stdout on success; on failure returns an; error containing stderr (or the underlying process error)`
 	}
 
 	{
@@ -130,7 +130,7 @@ section "Runtime and Process Integration" "Saving state, loading scripts, proces
 	}
 
 	group "exit"
-	"Exits the process with the given integer status code (or 0 for any non-integer)."
+	"Exits the process immediately with the integer status code, or prints a non-integer value and exits with 0. This builtin does not return."
 	{
 		argsn 1
 		arg `status: Integer process exit status; non-integers exit with 0.`
@@ -145,7 +145,7 @@ section "Runtime and Process Integration" "Saving state, loading scripts, proces
 	}
 
 	group "die"
-	"Displays a failure value (or a string converted to one) and exits the process with status 1."
+	"Renders a failure value (or a string converted to one) to stdout and exits the process with status 1. This builtin does not return."
 	{
 		argsn 1
 		arg `value: String to turn into a failure, or an existing failure value`
@@ -174,7 +174,7 @@ section "Runtime and Process Integration" "Saving state, loading scripts, proces
 	}
 
 	group "rye-runtime//Args\\raw?"
-	"Returns raw command line arguments joined as a single string."
+	"Returns raw command line arguments joined with single spaces. The separator argument is currently ignored; pass _ for forward compatibility."
 	{
 		argsn 1
 		arg `separator (ignored currently; kept for future parity) – pass _`
@@ -189,7 +189,7 @@ section "Runtime and Process Integration" "Saving state, loading scripts, proces
 	}
 
 	group "rye-runtime//History?"
-	"Returns a block of the last N lines from REPL history."
+	"Returns a block of the last N lines from REPL history; fails when history is unavailable (for example, outside the REPL)."
 	{
 		argsn 2
 		arg `rye-runtime: Native rye-runtime object passed via dot dispatch.`
@@ -288,7 +288,7 @@ section "Runtime and Process Integration" "Saving state, loading scripts, proces
 	}
 
 	group "rye-runtime//Landlock-only"
-	"Immediately restrict filesystem access to the provided list of paths with modes r, rw, or rx. Example: rye-runtime//Landlock-only \"/proj:r,/tmp:rw,/proj/bin:rx\""
+	"Immediately restrict filesystem access to the provided list of paths with modes r, rw, or rx. Directories are treated recursively; example: rye-runtime//Landlock-only \"/proj:r,/tmp:rw,/proj/bin:rx\""
 	{
 		argsn 1
 		arg `spec (string or block of strings). Spec format examples:`

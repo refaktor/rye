@@ -396,17 +396,8 @@ func DoMain(regfn func(*env.ProgramState) error) {
 	if Option_Embed_Main {
 		main_rye_file("buildtemp/main.rye", true, false, *console, code, *lang, regfn, *stin)
 	} else {
-		// Check for --help flag
 		if flag.NFlag() == 0 && flag.NArg() == 0 {
-			if Option_Embed_Main {
-				fmt.Println("CASE OPT EMBED MAIN 2")
-				main_rye_file("buildtemp/main.rye", true, false, *console, code, *lang, regfn, *stin)
-			} else if Option_Do_Main {
-				ryeFile := dotsToMainRye(".")
-				main_rye_file(ryeFile, true, false, *console, code, *lang, regfn, *stin)
-			} else {
-				main_rye_repl(os.Stdin, os.Stdout, true, false, *lang, code, regfn)
-			}
+			main_rye_repl(os.Stdin, os.Stdout, true, false, *lang, code, regfn)
 		} else {
 			// Check for --help flag
 			if *help {
