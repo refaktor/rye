@@ -2382,7 +2382,7 @@ func enhanceErrorMessageNoPEG(tok NoPEGToken, err error, input string, filePath 
 // final ;ryesig trailer line. Use LoadStringTrusted only for internal,
 // compiler-generated code that is not externally supplied.
 func LoadString(input string, sig bool, ps *env.ProgramState) env.Object {
-	if err := checkCodeSignatureInput(input, sig); err != nil {
+	if err := checkCodeSignatureInput(input, sig, ps); err != nil {
 		return *env.NewError(err.Error())
 	}
 	return LoadStringNEWNoPEGTrusted(input, ps)
@@ -2398,7 +2398,7 @@ func LoadStringTrusted(input string, ps *env.ProgramState) env.Object {
 // When code signing is active (or sig is true), the input must carry a valid
 // final ;ryesig trailer line.
 func LoadStringNoPEG(input string, sig bool) (env.Object, *env.Idxs) {
-	if err := checkCodeSignatureInput(input, sig); err != nil {
+	if err := checkCodeSignatureInput(input, sig, nil); err != nil {
 		InitIndex()
 		return *env.NewError(err.Error()), wordIndex
 	}
@@ -2442,7 +2442,7 @@ func LoadStringNoPEGTrusted(input string) (env.Object, *env.Idxs) {
 // When code signing is active (or sig is true), the input must carry a valid
 // final ;ryesig trailer line.
 func LoadStringNEWNoPEG(input string, sig bool, ps *env.ProgramState) env.Object {
-	if err := checkCodeSignatureInput(input, sig); err != nil {
+	if err := checkCodeSignatureInput(input, sig, ps); err != nil {
 		return *env.NewError(err.Error())
 	}
 	return LoadStringNEWNoPEGTrusted(input, ps)

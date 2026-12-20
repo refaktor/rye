@@ -47,6 +47,8 @@ codesig:
   public_keys:         # Inline keys (hex-encoded Ed25519, 32 bytes)
     - "827ba5f0..."
   public_keys_file: "/etc/rye/trusted_keys"  # Optional additional keys
+  project_manifests:                          # Optional signed project manifests
+    - "/opt/payments/rye-signatures.json"
 
 mandatory: true        # Cannot be relaxed by CLI flags
 ```
@@ -104,7 +106,53 @@ trailer line**. No whitespace trimming is performed. Any change to the script by
 invalidates the signature, and no code may follow the trailer line (only an optional
 final newline is allowed).
 
-`cmd/ryesig` can generate keys, sign scripts, verify signatures, and check trailers.
+`cmd/ryesig` can generate keys, sign scripts, verify signatures, check trailers, and
+sign/verify project manifests.
+
+## Signed Project Manifests
+
+A multi-file project can be covered by a single signed manifest instead of signing
+every imported module individually. The manifest lists each file's SHA-256 hash and
+is itself signed with an Ed25519 key:
+
+```bash
+ryesig --sign-project \
+  --key release.priv \
+  --root /opt/payments \
+  --manifest /opt/payments/rye-signatures.json
+```
+
+This creates `rye-signatures.json` plus a `rye-signatures.json.sig` sidecar. List the
+manifest path in a policy's `project_manifests`:
+
+```yaml
+codesig:
+  enforced: true
+  public_keys:
+    - "<release public key>"
+  project_manifests:
+    - "/opt/payments/rye-signatures.json"
+```
+
+When code signing is enforced, an imported/loaded file is accepted if either:
+
+- it ends with a valid `;ryesig` trailer, or
+- it is listed in a verified manifest and its content hash matches.
+
+Manifest matching is by literal cleaned absolute path (symlinks are not resolved), so
+symlinked files must be signed individually. Manifest entries may not escape the
+project root. A tampered file or a tampered manifest fails verification.
+
+```bash
+ryesig --verify-project --key release.pub --manifest /opt/payments/rye-signatures.json
+```
+
+Notes:
+
+- The manifest path in the policy comes from a trusted (root-owned or embedded)
+  policy; the manifest contents are trusted only after signature verification.
+- A manifest does not prevent rollback to an older valid signed manifest; combine
+  with deployment controls and (future) version/expiry metadata for rollback protection.
 
 ## Code Signing Activation
 

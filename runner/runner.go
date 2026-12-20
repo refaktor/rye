@@ -11,7 +11,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/http/cgi"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1299,53 +1298,6 @@ func main_rye_file(file string, subc bool, here bool, interactive bool, code str
 			os.Exit(1)
 		}
 		fmt.Println(util.TermError(val.Message))
-	}
-}
-
-func main_cgi_file(file string, sig bool) {
-	// Add panic recovery
-	defer func() {
-		if r := recover(); r != nil {
-			fmt.Fprintf(os.Stderr, "Recovered from panic in main_cgi_file: %v\n", r)
-			debug.PrintStack()
-		}
-	}()
-
-	if err := cgi.Serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		//util.PrintHeader()
-		//defer profile.Start(profile.CPUProfile).Stop()
-
-		input := " 123 " //" whoami: \"Rye cgi 0.001 alpha\" ctx: 0 result: \"\" session: 0 w: 0 r: 0"
-		block, genv := loader.LoadStringNoPEG(input, false)
-		es := env.NewProgramStateOLD(block.(env.Block).Series, genv)
-		registerAllBuiltins(es)
-
-		evaldo.Eval(es)
-		env.SetValue(es, "w", *env.NewNative(es.Idx, w, "Go-server-response-writer"))
-		env.SetValue(es, "r", *env.NewNative(es.Idx, r, "Go-server-request"))
-
-		bcontent, err := os.ReadFile(file)
-		if err != nil {
-			handleError(err, fmt.Sprintf("reading CGI file %s", file), true)
-			fmt.Fprintf(w, "Error reading CGI file: %v", err)
-			return
-		}
-
-		content := string(bcontent)
-
-		block, genv = loader.LoadStringNoPEG(content, sig)
-		switch val := block.(type) {
-		case env.Block:
-			es = env.AddToProgramStateNEWWithLocation(es, &val, genv)
-			registerAllBuiltins(es)
-
-			evaldo.Eval(es)
-			evaldo.MaybeDisplayFailureOrError(es, genv, "main cgi file")
-		case env.Error:
-			fmt.Fprintf(w, "Error: %s", val.Message)
-		}
-	})); err != nil {
-		handleError(err, "serving CGI", false)
 	}
 }
 

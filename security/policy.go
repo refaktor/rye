@@ -52,9 +52,10 @@ type SecurityPolicy struct {
 
 	// Code signing configuration
 	CodeSig struct {
-		Enforced       bool     `yaml:"enforced"`
-		PublicKeys     []string `yaml:"public_keys,omitempty"`      // Inline hex-encoded keys
-		PublicKeysFile string   `yaml:"public_keys_file,omitempty"` // Path to file with keys (must be root-owned)
+		Enforced         bool     `yaml:"enforced"`
+		PublicKeys       []string `yaml:"public_keys,omitempty"`       // Inline hex-encoded keys
+		PublicKeysFile   string   `yaml:"public_keys_file,omitempty"`  // Path to file with keys (must be root-owned)
+		ProjectManifests []string `yaml:"project_manifests,omitempty"` // Signed project manifest files
 	} `yaml:"codesig"`
 
 	// Policy enforcement
@@ -427,6 +428,17 @@ func ApplySecurityPolicy(policy *SecurityPolicy) error {
 
 		CurrentCodeSigEnabled = true
 		fmt.Fprintf(os.Stderr, "\033[2;37mCode signing enabled with %d trusted key(s)\033[0m\n", len(TrustedPublicKeys))
+	}
+
+	// Register signed project manifests. These allow imported project files to be
+	// covered by a manifest hash even without a per-file ;ryesig trailer.
+	if policy.CodeSig.Enforced {
+		if err := RegisterProjectManifests(policy.CodeSig.ProjectManifests); err != nil {
+			return err
+		}
+		if len(projectManifests) > 0 {
+			fmt.Fprintf(os.Stderr, "\033[2;37mRegistered %d signed project manifest(s)\033[0m\n", len(projectManifests))
+		}
 	}
 
 	return nil

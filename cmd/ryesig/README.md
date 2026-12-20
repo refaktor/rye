@@ -81,6 +81,24 @@ Example:
 Checks that the script ends with a well-formed `;ryesig <hex>` trailer. This does not
 verify the signature cryptographically; use `--verify` for that.
 
+### Sign a Project Manifest
+
+```bash
+./ryesig --sign-project --key <private-key> --root <project-root> --manifest <manifest-path>
+```
+
+Walks `<project-root>`, hashes every `*.rye` file, and writes a signed manifest plus a
+`.sig` sidecar. List the manifest in a policy's `project_manifests` so imported files
+covered by the manifest do not each need their own trailer.
+
+### Verify a Project Manifest
+
+```bash
+./ryesig --verify-project --key <public-key> --manifest <manifest-path>
+```
+
+Verifies the manifest signature and that every listed file still matches its hash.
+
 ## Options
 
 - `--help`, `-h`: Show help message
@@ -88,6 +106,11 @@ verify the signature cryptographically; use `--verify` for that.
 - `--sign`, `-s <key-path>`: Sign the script using the private key at `<key-path>`
 - `--verify`, `-v <key-path>`: Verify the script using the public key at `<key-path>`
 - `--check`, `-c`: Check that the script has a well-formed signature trailer
+- `--sign-project`, `-sp`: Sign a project manifest covering all `*.rye` files
+- `--verify-project`, `-vp`: Verify a project manifest and all listed files
+- `--key`, `-k <path>`: Key path for project commands
+- `--root <path>`: Project root for `--sign-project`
+- `--manifest`, `-m <path>`: Manifest path for project commands
 - `--output`, `-o <path>`: Output path for generated files
 - `--force`, `-f`: Force overwrite of existing key files
 
