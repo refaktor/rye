@@ -5,6 +5,7 @@ package batteries
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -101,6 +103,77 @@ func parseIMAPURI(scheme, path string) (*imapURI, error) {
 	}, nil
 }
 
+const imapDefaultTimeout = 30 * time.Second
+
+// imapClientTimeouts stores the per-client command timeout. The native value
+// exposed to Rye is *imapclient.Client, so a side table keeps the timeout
+// without changing that value's type.
+var imapClientTimeouts sync.Map // map[*imapclient.Client]time.Duration
+
+func imapClientTimeout(client *imapclient.Client) time.Duration {
+	if value, ok := imapClientTimeouts.Load(client); ok {
+		return value.(time.Duration)
+	}
+	return imapDefaultTimeout
+}
+
+func imapSetClientTimeout(client *imapclient.Client, timeout time.Duration) {
+	imapClientTimeouts.Store(client, timeout)
+}
+
+func imapForgetClient(client *imapclient.Client) {
+	imapClientTimeouts.Delete(client)
+}
+
+func imapCloseClient(client *imapclient.Client) error {
+	imapForgetClient(client)
+	return client.Close()
+}
+
+// imapDo runs fn with the client's command timeout. A blocked IMAP command is
+// unblocked by closing the connection on timeout; the client is unusable
+// afterwards and the caller should reconnect.
+func imapDo[T any](client *imapclient.Client, fn func() (T, error)) (T, error) {
+	timeout := imapClientTimeout(client)
+	if timeout <= 0 {
+		return fn()
+	}
+
+	type result struct {
+		value T
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		value, err := fn()
+		done <- result{value, err}
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case res := <-done:
+		return res.value, res.err
+	case <-timer.C:
+		_ = imapCloseClient(client)
+		// Give the blocked command a brief moment to observe the closed socket.
+		select {
+		case res := <-done:
+			return res.value, fmt.Errorf("IMAP operation timed out after %s: %w", timeout, res.err)
+		case <-time.After(250 * time.Millisecond):
+			var zero T
+			return zero, fmt.Errorf("IMAP operation timed out after %s", timeout)
+		}
+	}
+}
+
+func imapDoErr(client *imapclient.Client, fn func() error) error {
+	_, err := imapDo(client, func() (struct{}, error) {
+		return struct{}{}, fn()
+	})
+	return err
+}
+
 func imapOptions() *imapclient.Options {
 	return &imapclient.Options{
 		WordDecoder: &mime.WordDecoder{CharsetReader: charset.Reader},
@@ -119,7 +192,9 @@ func selectMailbox(client *imapclient.Client, mailbox string) error {
 	if mailbox == "" {
 		return nil
 	}
-	_, err := client.Select(mailbox, nil).Wait()
+	_, err := imapDo(client, func() (*imap.SelectData, error) {
+		return client.Select(mailbox, nil).Wait()
+	})
 	return err
 }
 
@@ -134,20 +209,24 @@ func openIMAP(u *imapURI, password, token, auth string) (*imapclient.Client, err
 	}
 
 	if auth == "oauth2" {
-		err = authenticateIMAPOAuth2(client, u.user, token)
+		err = imapDoErr(client, func() error {
+			return authenticateIMAPOAuth2(client, u.user, token)
+		})
 	} else {
 		if password == "" {
 			password = u.password
 		}
-		err = client.Login(u.user, password).Wait()
+		err = imapDoErr(client, func() error {
+			return client.Login(u.user, password).Wait()
+		})
 	}
 	if err != nil {
-		_ = client.Close()
+		_ = imapCloseClient(client)
 		return nil, fmt.Errorf("authentication failed: %w", err)
 	}
 
 	if err := selectMailbox(client, u.mailbox); err != nil {
-		_ = client.Close()
+		_ = imapCloseClient(client)
 		return nil, fmt.Errorf("failed to select mailbox %q: %w", u.mailbox, err)
 	}
 
@@ -748,13 +827,15 @@ func imapFetchOverviews(client *imapclient.Client, uids []imap.UID) ([]env.Objec
 	if len(uids) == 0 {
 		return []env.Object{}, nil
 	}
-	messages, err := client.Fetch(imapUIDSet(uids), &imap.FetchOptions{
-		Envelope:     true,
-		Flags:        true,
-		InternalDate: true,
-		RFC822Size:   true,
-		UID:          true,
-	}).Collect()
+	messages, err := imapDo(client, func() ([]*imapclient.FetchMessageBuffer, error) {
+		return client.Fetch(imapUIDSet(uids), &imap.FetchOptions{
+			Envelope:     true,
+			Flags:        true,
+			InternalDate: true,
+			RFC822Size:   true,
+			UID:          true,
+		}).Collect()
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -784,14 +865,16 @@ func imapFetchEmails(client *imapclient.Client, uids []imap.UID) ([]env.Object, 
 		return []env.Object{}, nil
 	}
 	bodySection := &imap.FetchItemBodySection{Peek: true}
-	messages, err := client.Fetch(imapUIDSet(uids), &imap.FetchOptions{
-		Envelope:     true,
-		Flags:        true,
-		InternalDate: true,
-		RFC822Size:   true,
-		UID:          true,
-		BodySection:  []*imap.FetchItemBodySection{bodySection},
-	}).Collect()
+	messages, err := imapDo(client, func() ([]*imapclient.FetchMessageBuffer, error) {
+		return client.Fetch(imapUIDSet(uids), &imap.FetchOptions{
+			Envelope:     true,
+			Flags:        true,
+			InternalDate: true,
+			RFC822Size:   true,
+			UID:          true,
+			BodySection:  []*imap.FetchItemBodySection{bodySection},
+		}).Collect()
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -820,14 +903,16 @@ func imapFetchRawEmails(client *imapclient.Client, uids []imap.UID) ([]env.Objec
 		return []env.Object{}, nil
 	}
 	bodySection := &imap.FetchItemBodySection{Peek: true}
-	messages, err := client.Fetch(imapUIDSet(uids), &imap.FetchOptions{
-		Envelope:     true,
-		Flags:        true,
-		InternalDate: true,
-		RFC822Size:   true,
-		UID:          true,
-		BodySection:  []*imap.FetchItemBodySection{bodySection},
-	}).Collect()
+	messages, err := imapDo(client, func() ([]*imapclient.FetchMessageBuffer, error) {
+		return client.Fetch(imapUIDSet(uids), &imap.FetchOptions{
+			Envelope:     true,
+			Flags:        true,
+			InternalDate: true,
+			RFC822Size:   true,
+			UID:          true,
+			BodySection:  []*imap.FetchItemBodySection{bodySection},
+		}).Collect()
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1086,7 +1171,10 @@ var Builtins_imap = map[string]*env.Builtin{
 			}
 			switch folder := arg1.(type) {
 			case env.String:
-				if _, err := client.Select(folder.Value, nil).Wait(); err != nil {
+				_, err := imapDo(client, func() (*imap.SelectData, error) {
+					return client.Select(folder.Value, nil).Wait()
+				})
+				if err != nil {
 					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("failed to select folder: %s", err), "imap-client//Select-folder")
 				}
 				return arg0
@@ -1114,7 +1202,9 @@ var Builtins_imap = map[string]*env.Builtin{
 				}
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "imap-client//Get-folders")
 			}
-			mailboxes, err := client.List("", "*", nil).Collect()
+			mailboxes, err := imapDo(client, func() ([]*imap.ListData, error) {
+				return client.List("", "*", nil).Collect()
+			})
 			if err != nil {
 				return evaldo.MakeBuiltinError(ps, fmt.Sprintf("failed to get folders: %s", err), "imap-client//Get-folders")
 			}
@@ -1181,7 +1271,9 @@ var Builtins_imap = map[string]*env.Builtin{
 				if err != nil {
 					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("invalid search criteria: %s", err), "imap-client//Search-emails")
 				}
-				data, err := client.UIDSearch(criteria, nil).Wait()
+				data, err := imapDo(client, func() (*imap.SearchData, error) {
+					return client.UIDSearch(criteria, nil).Wait()
+				})
 				if err != nil {
 					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("search failed: %s", err), "imap-client//Search-emails")
 				}
@@ -1337,7 +1429,7 @@ var Builtins_imap = map[string]*env.Builtin{
 					Silent: true,
 					Flags:  []imap.Flag{imap.FlagSeen},
 				}, nil)
-				if err := cmd.Close(); err != nil {
+				if err := imapDoErr(client, func() error { return cmd.Close() }); err != nil {
 					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("failed to mark email as seen: %s", err), "imap-client//Mark-seen")
 				}
 				return arg0
@@ -1371,7 +1463,9 @@ var Builtins_imap = map[string]*env.Builtin{
 			case env.Integer:
 				switch folder := arg2.(type) {
 				case env.String:
-					if _, err := client.Move(imap.UIDSetNum(imap.UID(uid.Value)), folder.Value).Wait(); err != nil {
+					if _, err := imapDo(client, func() (*imapclient.MoveData, error) {
+						return client.Move(imap.UIDSetNum(imap.UID(uid.Value)), folder.Value).Wait()
+					}); err != nil {
 						return evaldo.MakeBuiltinError(ps, fmt.Sprintf("failed to move email: %s", err), "imap-client//Move-email")
 					}
 					return arg0
@@ -1411,7 +1505,7 @@ var Builtins_imap = map[string]*env.Builtin{
 					Silent: true,
 					Flags:  []imap.Flag{imap.FlagDeleted},
 				}, nil)
-				if err := cmd.Close(); err != nil {
+				if err := imapDoErr(client, func() error { return cmd.Close() }); err != nil {
 					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("failed to delete email: %s", err), "imap-client//Delete-email")
 				}
 				return arg0
@@ -1439,9 +1533,67 @@ var Builtins_imap = map[string]*env.Builtin{
 				}
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "imap-client//Expunge")
 			}
-			if err := client.Expunge().Close(); err != nil {
+			if err := imapDoErr(client, func() error { return client.Expunge().Close() }); err != nil {
 				return evaldo.MakeBuiltinError(ps, fmt.Sprintf("failed to expunge: %s", err), "imap-client//Expunge")
 			}
+			return arg0
+		},
+	},
+
+	// Example:
+	//  client .Set-timeout 15000
+	// Args:
+	// * client: Native imap-client object
+	// * timeout: Integer - per-command timeout in milliseconds (0 disables)
+	// Returns:
+	// * Native imap-client object (for method chaining)
+	"imap-client//Set-timeout": {
+		Effect: env.EffNone,
+		Argsn:  2,
+		Doc:    "Sets the per-command IMAP timeout in milliseconds (0 disables the extra timeout; default 30000).",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			client, ok := imapClientFrom(arg0)
+			if !ok {
+				if _, native := arg0.(env.Native); native {
+					return evaldo.MakeBuiltinError(ps, "Expected imap-client", "imap-client//Set-timeout")
+				}
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "imap-client//Set-timeout")
+			}
+			switch timeout := arg1.(type) {
+			case env.Integer:
+				if timeout.Value < 0 {
+					return evaldo.MakeBuiltinError(ps, "timeout must be a non-negative number of milliseconds", "imap-client//Set-timeout")
+				}
+				if timeout.Value > int64((1<<63-1)/int64(time.Millisecond)) {
+					return evaldo.MakeBuiltinError(ps, "timeout is too large", "imap-client//Set-timeout")
+				}
+				imapSetClientTimeout(client, time.Duration(timeout.Value)*time.Millisecond)
+				return arg0
+			default:
+				return evaldo.MakeArgError(ps, 2, []env.Type{env.IntegerType}, "imap-client//Set-timeout")
+			}
+		},
+	},
+
+	// Example:
+	//  client .Cancel
+	// Args:
+	// * client: Native imap-client object
+	// Returns:
+	// * Native imap-client object
+	"imap-client//Cancel": {
+		Effect: env.EffIO,
+		Argsn:  1,
+		Doc:    "Immediately closes the connection, cancelling any in-flight IMAP command.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			client, ok := imapClientFrom(arg0)
+			if !ok {
+				if _, native := arg0.(env.Native); native {
+					return evaldo.MakeBuiltinError(ps, "Expected imap-client", "imap-client//Cancel")
+				}
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "imap-client//Cancel")
+			}
+			_ = imapCloseClient(client)
 			return arg0
 		},
 	},
@@ -1455,7 +1607,7 @@ var Builtins_imap = map[string]*env.Builtin{
 	"imap-client//Close": {
 		Effect: env.EffIO,
 		Argsn:  1,
-		Doc:    "Logs out and closes the IMAP client connection.",
+		Doc:    "Logs out and closes the IMAP client connection (logout is bounded by the client timeout).",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			client, ok := imapClientFrom(arg0)
 			if !ok {
@@ -1464,8 +1616,8 @@ var Builtins_imap = map[string]*env.Builtin{
 				}
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "imap-client//Close")
 			}
-			_ = client.Logout().Wait()
-			if err := client.Close(); err != nil {
+			_ = imapDoErr(client, func() error { return client.Logout().Wait() })
+			if err := imapCloseClient(client); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
 				return evaldo.MakeBuiltinError(ps, fmt.Sprintf("failed to close connection: %s", err), "imap-client//Close")
 			}
 			return env.Void{}
