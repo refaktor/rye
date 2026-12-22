@@ -35,7 +35,7 @@ func spawnTask(ps *env.ProgramState, value env.Object, input env.Object, withInp
 	if fn.Argsn != arity {
 		return MakeBuiltinError(ps, fmt.Sprintf("function with %d arguments required", arity), name)
 	}
-	if !validateFunctionSpec(fn, ps) {
+	if !validateFunctionSpec(&fn, ps) {
 		return ps.Res
 	}
 	// Fork programstate specifically for another goroutine

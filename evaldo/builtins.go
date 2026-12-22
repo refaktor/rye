@@ -2649,9 +2649,12 @@ var builtins = map[string]*env.Builtin{
 				if cond.Value > 0 {
 					switch arg := arg1.(type) {
 					case env.Integer:
-						ps.Ctx.Mod(ps.Args[0], arg)
+						if ps.ArgCtx != ps.Ctx || len(ps.Args) < 1 {
+							return MakeBuiltinError(ps, "No matching function frame.", "recur-if\\1")
+						}
+						ps.Ctx.BindParameter(ps.Args[0], arg)
 						ps.Ser.Reset()
-						return nil
+						return arg
 					default:
 						return MakeArgError(ps, 2, []env.Type{env.IntegerType}, "recur-if\\1")
 					}
@@ -2684,8 +2687,11 @@ var builtins = map[string]*env.Builtin{
 					case env.Integer:
 						switch argi2 := arg2.(type) {
 						case env.Integer:
-							ps.Ctx.Set(ps.Args[0], argi1)
-							ps.Ctx.Set(ps.Args[1], argi2)
+							if ps.ArgCtx != ps.Ctx || len(ps.Args) < 2 {
+								return MakeBuiltinError(ps, "No matching function frame.", "recur-if\\2")
+							}
+							ps.Ctx.BindParameter(ps.Args[0], argi1)
+							ps.Ctx.BindParameter(ps.Args[1], argi2)
 							ps.Ser.Reset()
 							return ps.Res
 						default:
@@ -2726,9 +2732,12 @@ var builtins = map[string]*env.Builtin{
 						case env.Integer:
 							switch argi3 := arg3.(type) {
 							case env.Integer:
-								ps.Ctx.Set(ps.Args[0], argi1)
-								ps.Ctx.Set(ps.Args[1], argi2)
-								ps.Ctx.Set(ps.Args[2], argi3)
+								if ps.ArgCtx != ps.Ctx || len(ps.Args) < 3 {
+									return MakeBuiltinError(ps, "No matching function frame.", "recur-if\\3")
+								}
+								ps.Ctx.BindParameter(ps.Args[0], argi1)
+								ps.Ctx.BindParameter(ps.Args[1], argi2)
+								ps.Ctx.BindParameter(ps.Args[2], argi3)
 								ps.Ser.Reset()
 								return ps.Res
 							default:

@@ -133,7 +133,7 @@ func Eyr_CallFunction(fn env.Function, es *env.ProgramState, leftVal env.Object,
 		if arg0 == nil {
 			arg0 = stackElem
 		}
-		fnCtx.Set(fn.Spec.Series.Get(i).(env.Word).Index, stackElem)
+		fnCtx.BindParameter(fn.Spec.Series.Get(i).(env.Word).Index, stackElem)
 	}
 
 	tempCtx := es.Ctx
