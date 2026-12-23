@@ -112,11 +112,11 @@ func ParseShellArgs(str string) env.Block {
 	var current strings.Builder
 	quoted := false
 	var quoteChar byte
-	
+
 	i := 0
 	for i < len(str) {
 		char := str[i]
-		
+
 		// Handle quote characters
 		if !quoted && (char == '"' || char == '\'') {
 			quoted = true
@@ -124,13 +124,13 @@ func ParseShellArgs(str string) env.Block {
 			i++
 			continue
 		}
-		
+
 		if quoted && char == quoteChar {
 			quoted = false
 			i++
 			continue
 		}
-		
+
 		// Handle spaces outside quotes
 		if !quoted && (char == ' ' || char == '\t') {
 			if current.Len() > 0 {
@@ -143,7 +143,7 @@ func ParseShellArgs(str string) env.Block {
 			}
 			continue
 		}
-		
+
 		// Handle escape sequences
 		if char == '\\' && i+1 < len(str) {
 			next := str[i+1]
@@ -187,11 +187,11 @@ func ParseShellArgs(str string) env.Block {
 				}
 			}
 		}
-		
+
 		current.WriteByte(char)
 		i++
 	}
-	
+
 	// Add final field if any
 	if current.Len() > 0 {
 		result = append(result, current.String())
@@ -200,10 +200,10 @@ func ParseShellArgs(str string) env.Block {
 	lst := make([]env.Object, len(result))
 	re := regexp.MustCompile("^[+-]?[0-9]+$")
 	floatRe := regexp.MustCompile("^[+-]?[0-9]*\\.[0-9]+$")
-	
+
 	for i := 0; i < len(result); i++ {
 		field := result[i]
-		
+
 		// Try to parse as integer
 		if re.MatchString(field) {
 			if num, err := strconv.ParseInt(field, 10, 64); err == nil {
@@ -211,7 +211,7 @@ func ParseShellArgs(str string) env.Block {
 				continue
 			}
 		}
-		
+
 		// Try to parse as float
 		if floatRe.MatchString(field) {
 			if num, err := strconv.ParseFloat(field, 64); err == nil {
@@ -219,11 +219,11 @@ func ParseShellArgs(str string) env.Block {
 				continue
 			}
 		}
-		
+
 		// Default to string
 		lst[i] = *env.NewString(field)
 	}
-	
+
 	return *env.NewBlock(*env.NewTSeries(lst))
 }
 
@@ -267,6 +267,12 @@ func FormatCsv(val env.Object, e env.Idxs) string {
 // Blocks are serialized as their Rye dump so they can be loaded back later.
 func FormatXlsxCell(val any, idx *env.Idxs) (any, error) {
 	switch v := val.(type) {
+	case nil:
+		return "", nil
+	case env.Void, *env.Void:
+		// Missing table values (such as unmatched left-join columns) are
+		// written as empty cells, matching CSV/TSV export behavior.
+		return "", nil
 	case env.String:
 		return v.Value, nil
 	case string:
@@ -279,7 +285,13 @@ func FormatXlsxCell(val any, idx *env.Idxs) (any, error) {
 		return v.Value, nil
 	case float64:
 		return v, nil
+	case env.Boolean:
+		return v.Value, nil
+	case bool:
+		return v, nil
 	case env.Block:
+		return v.Dump(*idx), nil
+	case *env.Block:
 		return v.Dump(*idx), nil
 	default:
 		return nil, fmt.Errorf("unsupported type %T", val)

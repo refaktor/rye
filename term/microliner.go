@@ -816,9 +816,14 @@ func (s *MLState) historySearch(p []rune, line []rune, pos int) ([]rune, int, Ke
 		}
 
 		// Top line shows search prompt
+		patternRunes := []rune(searchPattern)
 		prompt := fmt.Sprintf("🔍 search: \033[1m%s\033[0m\033[36m [tab] to browse %s", searchPattern, what)
-		if len(prompt) > maxW {
-			prompt = "🔍 ***" + searchPattern[len(searchPattern)-(maxW-4):]
+		if utf8.RuneCountInString(prompt) > maxW {
+			tail := patternRunes
+			if len(tail) > maxW-4 {
+				tail = tail[len(tail)-(maxW-4):]
+			}
+			prompt = "🔍 ***" + string(tail)
 		}
 		content[numLines-1] = "\033[36m" + prompt + "\033[0m"
 
@@ -829,12 +834,12 @@ func (s *MLState) historySearch(p []rune, line []rune, pos int) ([]rune, int, Ke
 
 			// Highlight the search pattern in the result
 			if searchPattern != "" && i < len(positions) {
-				pos := positions[i]
-				before := string(runes[:pos])
+				matchPos := positions[i]
+				before := string(runes[:matchPos])
 				match := searchPattern
 				after := ""
-				if pos+len(searchPattern) < len(runes) {
-					after = string(runes[pos+len(searchPattern):])
+				if matchPos+len(patternRunes) < len(runes) {
+					after = string(runes[matchPos+len(patternRunes):])
 				}
 
 				// Truncate if too long
@@ -904,12 +909,12 @@ func (s *MLState) historySearch(p []rune, line []rune, pos int) ([]rune, int, Ke
 			return line, pos, KeyEvent{Code: 27}, nil
 
 		case next.Code == 8: // Backspace
-			if len(searchPattern) > 0 {
-				searchPattern = searchPattern[:len(searchPattern)-1]
+			if runes := []rune(searchPattern); len(runes) > 0 {
+				searchPattern = string(runes[:len(runes)-1])
 				renderSearchDisplay()
 			}
 
-		case len(next.Key) == 1 && !next.Ctrl && !next.Alt: // Regular character
+		case next.Key != "" && utf8.RuneCountInString(next.Key) == 1 && !next.Ctrl && !next.Alt: // Regular character
 			searchPattern += next.Key
 			renderSearchDisplay()
 
@@ -1086,7 +1091,8 @@ func (s *MLState) getHistoryByPattern(pattern string) (ph []string, pos []int) {
 	for _, h := range s.history {
 		if i := strings.Index(h, pattern); i >= 0 {
 			ph = append(ph, h)
-			pos = append(pos, i)
+			// Convert the byte offset to a rune offset for display slicing.
+			pos = append(pos, utf8.RuneCountInString(h[:i]))
 		}
 	}
 	return
@@ -1435,18 +1441,14 @@ func (s *MLState) refreshSingleLine_NO_WRAP(prompt []rune, buf []rune, pos int) 
 
 func getLengthOfLastLine(input string) (int, bool) {
 	if !strings.Contains(input, "\n") {
-		return len(input), false
+		return utf8.RuneCountInString(input), false
 	}
 
 	lines := strings.Split(input, "\n")
 	lastLine := lines[len(lines)-1]
 
-	// Ensure we never return a negative value to prevent slice bounds errors
-	length := len(lastLine) - 3
-	if length < 0 {
-		length = 0
-	}
-	return length, true // for the prefix because currently string isn't padded on left line TODO unify this
+	// Return a rune count because the prompt cursor position is a rune index.
+	return utf8.RuneCountInString(lastLine), true
 }
 
 // checkIncompleteBlock checks if the accumulated text has unbalanced braces/brackets/parens
@@ -1690,6 +1692,14 @@ startOfHere:
 			countGlyphs(p)+countGlyphs(line) < s.columns-1 {*/
 			///// pLen := countGlyphs(p)
 		haveNext:
+			// Keep the rune cursor position valid before handling any key. This
+			// protects editing operations from stale positions after history
+			// navigation or other line replacements.
+			if pos < 0 {
+				pos = 0
+			} else if pos > len(line) {
+				pos = len(line)
+			}
 			if next.Ctrl {
 				switch strings.ToLower(next.Key) {
 				// next line0,
@@ -2228,7 +2238,7 @@ startOfHere:
 						s.currline -= 1                    // later increment
 						line = []rune(s.lines[s.currline]) // + "⏎")
 						if pos > len(line) {
-							pos = len(line) - 1
+							pos = len(line)
 						}
 					} else if multiline && s.currline == 0 {
 						// At the top of a multiline history block: clear the continuation
@@ -2261,7 +2271,7 @@ startOfHere:
 							s.currline += 1                    // later increment
 							line = []rune(s.lines[s.currline]) // + "⏎...")
 							if pos > len(line) {
-								pos = len(line) - 1
+								pos = len(line)
 							}
 						}
 					} else {
@@ -2297,11 +2307,14 @@ startOfHere:
 					// Tab completion cleanup is handled automatically in tabComplete defer
 
 					vs := []rune(next.Key)
+					if len(vs) == 0 {
+						break
+					}
 					v := vs[0]
 
 					s.resetYankTracking() // Reset yank tracking since we're adding text
 
-					if pos >= countGlyphs(p)+countGlyphs(line) {
+					if pos >= len(line) {
 						line = append(line, v)
 						//s.sendBack(fmt.Sprintf("%c", v))
 						s.needRefresh = true // JM ---
@@ -2376,18 +2389,20 @@ startOfHere:
 
 // extractCurrentWord extracts the word at the cursor position for tab completion
 func (s *MLState) extractCurrentWord(line string, pos int) string {
-	if pos < 0 || pos > len(line) {
+	runes := []rune(line)
+	if pos < 0 || pos > len(runes) {
 		return ""
 	}
+	prefix := string(runes[:pos])
 
 	// Parse word context similar to the REPL completer
 	var wordpart string
-	spacePos := strings.LastIndex(line[:pos], " ")
+	spacePos := strings.LastIndex(prefix, " ")
 
 	if spacePos < 0 {
-		wordpart = line[:pos]
+		wordpart = prefix
 	} else {
-		wordpart = strings.TrimSpace(line[spacePos:pos])
+		wordpart = strings.TrimSpace(prefix[spacePos:])
 	}
 
 	// Remove op-prefix ("." or "|") if present, but keep the prefix for context

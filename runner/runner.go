@@ -48,8 +48,9 @@ var (
 	help     = flag.Bool("help", false, "Displays this help message.")
 	version  = flag.Bool("version", false, "Displays the version of Rye.")
 
-	localhist = flag.Bool("localhist", false, "Store console history to local file local_rye_history")
-	histfile  = flag.String("histfile", "", "Store console history to specified file")
+	localhist  = flag.Bool("localhist", false, "Store console history to local file local_rye_history")
+	replayhist = flag.Bool("replayhist", false, "Replay local_rye_history before entering console (requires --localhist)")
+	histfile   = flag.String("histfile", "", "Store console history to specified file")
 
 	// Seccomp options (Linux only) - using pure Go library
 	SeccompProfile = flag.String("seccomp-profile", "", "Seccomp profile to use: strict, readonly")
@@ -327,6 +328,7 @@ func DoMain(regfn func(*env.ProgramState) error) {
 		fmt.Println("\033[33m  rye -unshare -unshare-net=false .    \033[36m# run main.rye isolated but with network access kept")
 		fmt.Println("\033[33m  rye -unshare -unshare-fs=false .     \033[36m# isolate network/pid/uts but keep full filesystem access")
 		fmt.Println("\033[33m  rye -localhist                       \033[36m# append console history to local file local_rye_history")
+		fmt.Println("\033[33m  rye -localhist -replayhist            \033[36m# replay local_rye_history then enter console")
 		fmt.Println("\033[33m  rye -histfile hist.rye               \033[36m# append console history to specified file hist.rye")
 		fmt.Println("\033[33m  rye -http 8080                       \033[36m# start HTTP REPL mode on port 8080 (localhost only)")
 		fmt.Println("\033[33m  rye -http 8080 main.rye              \033[36m# load main.rye and expose via HTTP console on port 8080")
@@ -343,6 +345,12 @@ func DoMain(regfn func(*env.ProgramState) error) {
 	// flags (including --help and --dry-run) as interpreter options.
 	if !Option_Embed_Main {
 		flag.Parse()
+	}
+
+	// Replaying local history only makes sense when using the local history file.
+	if *replayhist && !*localhist {
+		fmt.Fprintln(os.Stderr, "Error: --replayhist requires --localhist")
+		os.Exit(1)
 	}
 
 	// Production mode must be applied before any code is loaded or evaluated so
@@ -1273,7 +1281,7 @@ func main_rye_file(file string, subc bool, here bool, interactive bool, code str
 				fmt.Fprintln(os.Stderr, "FATAL: code signing is enforced; interactive console is disabled")
 				os.Exit(1)
 			}
-			ryeconsole.DoRyeRepl(ps, "rye", evaldo.ShowResults, *localhist, *histfile)
+			ryeconsole.DoRyeReplWithOptions(ps, "rye", evaldo.ShowResults, *localhist, *histfile, *replayhist)
 		} else {
 			if file == "" && evaldo.ShowResults { // TODO -- move this to some instance ... to ProgramState? or is more of a ReplState?
 				fmt.Println(ps.Res.Print(*ps.Idx))
@@ -1446,7 +1454,7 @@ func main_rye_repl(_ io.Reader, _ io.Writer, subc bool, here bool, lang string, 
 		// Start dual REPL
 		ryeconsole.DoRyeDualRepl(es, rightEs, lang, evaldo.ShowResults)
 	} else {
-		ryeconsole.DoRyeRepl(es, lang, evaldo.ShowResults, *localhist, *histfile)
+		ryeconsole.DoRyeReplWithOptions(es, lang, evaldo.ShowResults, *localhist, *histfile, *replayhist)
 	}
 }
 
