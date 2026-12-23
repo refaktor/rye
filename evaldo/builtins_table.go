@@ -542,6 +542,39 @@ var Builtins_table = map[string]*env.Builtin{
 		},
 	},
 
+	// Tests:
+	//  equal { table { 'a } { 1 _ 3 _ } |where-not-void "a" |length? } 2
+	// Args:
+	// * sheet
+	// * column
+	// Tags: #filter #tables
+	// Returns:
+	// * new Table containing rows where the column is not void.
+	"where-not-void": {
+		Effect: env.EffNone,
+		Argsn:  2,
+		Doc:    "Returns table of rows where specific colum is not void.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			var spr *env.Table
+			switch s := arg0.(type) {
+			case *env.Table:
+				spr = s
+			case env.Table:
+				spr = &s
+			default:
+				return MakeArgError(ps, 1, []env.Type{env.TableType}, "where-not-void")
+			}
+			switch col := arg1.(type) {
+			case env.Word:
+				return WhereNotVoid(ps, spr, ps.Idx.GetWord(col.Index))
+			case env.String:
+				return WhereNotVoid(ps, spr, col.Value)
+			default:
+				return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType}, "where-not-void")
+			}
+		},
+	},
+
 	// Example: filting for names that start with "En"
 	//  sheet: table { "name" } { "Enno" "Enya" "Enid" "Bob" "Bill" }
 	//  sheet .where-match 'name "En.+"
@@ -3463,6 +3496,23 @@ func WhereNotEquals(ps *env.ProgramState, s *env.Table, name string, val env.Obj
 	for _, row := range s.Rows {
 		if len(row.Values) > idx {
 			if !val.Equal(env.ToRyeValue(row.Values[idx])) {
+				nspr.AddRow(row)
+			}
+		}
+	}
+	return *nspr
+}
+
+func WhereNotVoid(ps *env.ProgramState, s *env.Table, name string) env.Object {
+	idx := slices.Index(s.Cols, name)
+	if idx < 0 {
+		return MakeBuiltinError(ps, fmt.Sprintf("column '%s' not found", name), "where-not-void")
+	}
+	nspr := env.NewTable(s.Cols)
+	void := env.NewVoid()
+	for _, row := range s.Rows {
+		if len(row.Values) > idx {
+			if !void.Equal(env.ToRyeValue(row.Values[idx])) {
 				nspr.AddRow(row)
 			}
 		}

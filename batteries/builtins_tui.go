@@ -1517,6 +1517,14 @@ func (inp *TuiInput) callCallback(callback env.Object, value string) {
 	switch fn := callback.(type) {
 	case env.Function:
 		psTemp := *inp.ps
+		if fn.Contract != nil {
+			if fn.Argsn == 0 {
+				evaldo.CallFunctionArgsN(fn, &psTemp, nil)
+			} else {
+				evaldo.CallFunctionArgs1(fn, &psTemp, *env.NewString(value), nil)
+			}
+			return
+		}
 		fnCtx := env.NewEnv(psTemp.Ctx)
 
 		// Set first argument (value)

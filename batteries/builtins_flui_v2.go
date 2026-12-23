@@ -6,6 +6,7 @@ package batteries
 import (
 	"encoding/json"
 	"os"
+	"sort"
 
 	goterm "golang.org/x/term"
 
@@ -201,9 +202,9 @@ func extractItems(arg env.Object, idx *env.Idxs) ([]env.Object, bool) {
 	case *env.List:
 		return listToObjects(*val), true
 	case env.Dict:
-		return dictToObjects(val), true
+		return dictToObjects(val, idx), true
 	case *env.Dict:
-		return dictToObjects(*val), true
+		return dictToObjects(*val, idx), true
 		// Note: Table and TableRow would need special handling
 		// to preserve their row structure
 	}
@@ -218,13 +219,16 @@ func listToObjects(list env.List) []env.Object {
 	return result
 }
 
-func dictToObjects(dict env.Dict) []env.Object {
-	result := make([]env.Object, 0, len(dict.Data))
-	for k, v := range dict.Data {
-		// Create a representation that shows key: value
-		if obj, ok := v.(env.Object); ok {
-			result = append(result, env.NewString(k+": "+obj.Print(env.Idxs{})))
-		}
+func dictToObjects(dict env.Dict, idx *env.Idxs) []env.Object {
+	keys := make([]string, 0, len(dict.Data))
+	for k := range dict.Data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	result := make([]env.Object, 0, len(keys))
+	for _, k := range keys {
+		v := env.ToRyeValue(dict.Data[k])
+		result = append(result, env.NewString(k+": "+v.Print(*idx)))
 	}
 	return result
 }
