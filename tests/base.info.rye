@@ -8533,6 +8533,26 @@ section "Filtering" "Select, reject, or fill rows based on column values." {
 	{
 	}
 
+	group "where-not-void"
+	"Returns table of rows where specific colum is not void."
+	{
+		argsn 2
+		argtypes {
+			1 [ Table ]
+			2 [ Word String ]
+		}
+		arg `sheet`
+		arg `column`
+		returns `new Table containing rows where the column is not void.`
+	}
+
+	{
+		equal { table { 'a } { 1 _ 3 _ } |where-not-void "a" |length? } 2
+	}
+
+	{
+	}
+
 	group "where-match"
 	"Returns table of rows where a specific colum matches a regex."
 	{

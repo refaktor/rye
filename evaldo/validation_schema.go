@@ -289,7 +289,16 @@ func compileValidation(es *env.ProgramState, block env.Block) (*validationSchema
 				}
 			}
 		default:
-			return nil, fmt.Errorf("unknown validation rule: %s", rule.name)
+			// is-<type> is the compact spelling of the non-coercing `is <type>` rule.
+			name, strict := strings.CutPrefix(rule.name, "is-")
+			if !strict {
+				return nil, fmt.Errorf("unknown validation rule: %s", rule.name)
+			}
+			typ, ok := validationTypeByName(name)
+			if !ok {
+				return nil, fmt.Errorf("unknown type for is: %s", name)
+			}
+			rule = validationRule{name: "is", value: env.Integer{Value: int64(typ)}}
 		}
 		if rule.name == "validate" {
 			schema.validators = append(schema.validators, rule)

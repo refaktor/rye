@@ -20,7 +20,7 @@ section "Printing" "Interactive display and table printing helpers." {
 	"Interactively explores a value; returns the selected item or the original value when cancelled."
 	{
 		argsn 1
-		arg `value: Block, Dict, Table, TableRow, Markdown, or Error to explore`
+		arg `value: Block, List, Dict, Table, TableRow, Markdown, or Error to explore`
 		returns `the selected item or the original value when cancelled`
 	}
 
@@ -35,7 +35,7 @@ section "Printing" "Interactive display and table printing helpers." {
 	"Shorthand alias for explore: interactively select a value."
 	{
 		argsn 1
-		arg `value: Block, Dict, Table, TableRow, Markdown, or Error to explore interactively`
+		arg `value: Block, List, Dict, Table, TableRow, Markdown, or Error to explore interactively`
 		returns `the selected value or the original value when user exits`
 	}
 

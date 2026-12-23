@@ -125,8 +125,12 @@ func displayAnyItemParts(items []any, idx *env.Idxs, developer bool) ([]string, 
 func displayItemText(value any, idx *env.Idxs, developer bool) string {
 	// Recurse so nested collections get the same item limit.
 	switch v := value.(type) {
+	case nil:
+		return "[NIL]"
 	case map[string]any:
 		return displayDictItems(*env.NewDict(v), idx, developer)
+	case []any:
+		return displayListItems(v, idx, developer)
 	case env.Block, *env.Block, env.List, *env.List, env.Dict, *env.Dict, env.Bunch, *env.Bunch, env.Table, *env.Table:
 		return DisplayValueText(value, idx, developer)
 	}
@@ -303,6 +307,13 @@ func RenderValue(w io.Writer, value env.Object, idx *env.Idxs) {
 		}
 	case *env.Block:
 		RenderValue(w, *v, idx)
+	case env.List:
+		cols := writerColumns(w)
+		for _, item := range v.Data {
+			fmt.Fprintln(w, outputEntry(displayItemText(item, idx, false), cols))
+		}
+	case *env.List:
+		RenderValue(w, *v, idx)
 	case env.Dict:
 		keys := make([]string, 0, len(v.Data))
 		for key := range v.Data {
@@ -336,16 +347,17 @@ func RenderValue(w io.Writer, value env.Object, idx *env.Idxs) {
 		}
 	case *env.TableRow:
 		RenderValue(w, *v, idx)
+	case env.Error:
+		RenderValue(w, &v, idx)
 	case *env.Error:
-		if idx.GetWord(v.Kind.Index) == "warning" {
-			ColorRed()
-		} else if idx.GetWord(v.Kind.Index) == "note" {
-			ColorMagenta()
-		} else {
-			ColorBrRed()
+		color := StrColorBrRed()
+		switch idx.GetWord(v.Kind.Index) {
+		case "warning":
+			color = StrColorRed()
+		case "note":
+			color = StrColorMagenta()
 		}
-		fmt.Println(v.Print2(*idx, 3, true))
-		CloseProps()
+		fmt.Fprintln(w, color+v.Print2(*idx, 3, true)+StrCloseProps())
 	default:
 		fmt.Fprintln(w, DisplayValueText(value, idx, false))
 	}

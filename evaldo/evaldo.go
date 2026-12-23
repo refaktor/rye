@@ -1511,6 +1511,18 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 			arg0 = ps.Res
 		}
 	}
+	if fn.Contract != nil {
+		for i, v := range argValues {
+			argValues[i] = fn.Contract.Normalize(ps, i, v)
+			if ps.FailureFlag || ps.ErrorFlag {
+				ps.Res = argValues[i]
+				return
+			}
+		}
+		if len(argValues) > 0 {
+			arg0 = argValues[0]
+		}
+	}
 	// Install the body's parameter indexes only after argument evaluation.
 	if fn.Argsn > cap(callerArgs) {
 		ps.Args = make([]int, fn.Argsn)
@@ -1587,6 +1599,10 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 	ps.BlockFile = blockFile
 	ps.BlockLine = blockLine
 	ps.ReturnFlag = false
+
+	if fn.Contract != nil {
+		ps.Res = fn.Contract.Normalize(ps, -1, ps.Res)
+	}
 
 	/*         for (var i=0;i<h.length;i+=1) {
 	    var e = this.evalExpr(block,pos,state,depth+1);
@@ -1740,6 +1756,10 @@ func finalizeFunctionCall(ps *env.ProgramState, psX *env.ProgramState, tag strin
 // Called from: CallFunctionWithArgs, builtins needing to call 1-arg functions
 // Purpose: Optimized path for 1-argument function calls from builtins
 func CallFunctionArgs1(fn env.Function, ps *env.ProgramState, arg0 env.Object, ctx *env.RyeCtx) {
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, nil, arg0)
+		return
+	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 1, nil)
 	if !ok {
 		return
@@ -1755,6 +1775,10 @@ func CallFunctionArgs1(fn env.Function, ps *env.ProgramState, arg0 env.Object, c
 // Called from: CallFunctionWithArgs, builtins needing to call 2-arg functions
 // Purpose: Optimized path for 2-argument function calls from builtins
 func CallFunctionArgs2(fn env.Function, ps *env.ProgramState, arg0 env.Object, arg1 env.Object, ctx *env.RyeCtx) {
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, nil, arg0, arg1)
+		return
+	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 2, nil)
 	if !ok {
 		return
@@ -1771,6 +1795,10 @@ func CallFunctionArgs2(fn env.Function, ps *env.ProgramState, arg0 env.Object, a
 // Called from: CallFunctionWithArgs, builtins needing to call 4-arg functions
 // Purpose: Optimized path for 4-argument function calls from builtins
 func CallFunctionArgs4(fn env.Function, ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, ctx *env.RyeCtx) {
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, nil, arg0, arg1, arg2, arg3)
+		return
+	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 4, nil)
 	if !ok {
 		return
@@ -1789,6 +1817,10 @@ func CallFunctionArgs4(fn env.Function, ps *env.ProgramState, arg0 env.Object, a
 // Called from: CallFunctionWithArgs, CallCurriedCaller, builtins with variable args
 // Purpose: Generic function caller for any number of arguments provided as a slice
 func CallFunctionArgsN(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, args ...env.Object) {
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, nil, args...)
+		return
+	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, len(args), nil)
 	if !ok {
 		return
@@ -1818,6 +1850,10 @@ type LoopCaller struct {
 func (lc *LoopCaller) Call(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, args ...env.Object) {
 	if lc.psX == nil {
 		lc.psX = &env.ProgramState{}
+	}
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, lc.psX, args...)
+		return
 	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, len(args), lc.psX)
 	if !ok {

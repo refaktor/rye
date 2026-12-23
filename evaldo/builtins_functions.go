@@ -125,6 +125,7 @@ var builtins_functions = map[string]*env.Builtin{
 	// * body: Block containing the function body code
 	// Returns:
 	// * function object with the specified parameters
+	"fn\\v": {Effect: env.EffNone, Argsn: 2, Pure: true, Doc: "Creates a lexical function with positional validation rules and optional final returns: rules.", Fn: newValidatedFunction},
 	"fn": {
 		Effect: env.EffNone,
 		Argsn:  2,
@@ -639,6 +640,10 @@ var builtins_functions = map[string]*env.Builtin{
 							string(rune(args.Series.Len()+'0')))
 					}
 
+					if fn.Contract != nil {
+						CallFunctionArgsN(fn, ps, nil, args.Series.GetAll()[:fn.Argsn]...)
+						return ps.Res
+					}
 					// Save current series position
 					ser := ps.Ser
 
