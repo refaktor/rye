@@ -277,8 +277,30 @@ func init() {
 }
 
 func DisplayBlock(bloc env.Block, idx *env.Idxs) (env.Object, bool) {
+	items := make([]env.Object, bloc.Series.Len())
+	for i := range items {
+		items[i] = bloc.Series.Get(i)
+	}
+	return displayObjects(items, bloc, func(selected []env.Object) env.Object {
+		return *env.NewBlock(*env.NewTSeries(selected))
+	}, idx)
+}
+
+// DisplayList provides the same interactive selection view as DisplayBlock,
+// returning a List when multiple entries are selected.
+func DisplayList(list env.List, idx *env.Idxs) (env.Object, bool) {
+	items := make([]env.Object, len(list.Data))
+	for i, item := range list.Data {
+		items[i] = env.ToRyeValue(item)
+	}
+	return displayObjects(items, list, func(selected []env.Object) env.Object {
+		return list.MakeNew(selected)
+	}, idx)
+}
+
+func displayObjects(items []env.Object, original env.Object, makeSelection func([]env.Object) env.Object, idx *env.Idxs) (env.Object, bool) {
 	mode := 0 // 0 - human, 1 - dev
-	totalItems := bloc.Series.Len()
+	totalItems := len(items)
 	_, height, err := goterm.GetSize(int(os.Stdout.Fd()))
 	if err != nil {
 		height = 20 // Fallback default
@@ -314,7 +336,7 @@ func DisplayBlock(bloc env.Block, idx *env.Idxs) (env.Object, bool) {
 
 		totalLines := 0
 		// Print all items with cursor/selection highlighting
-		for i, v := range bloc.Series.S {
+		for i, v := range items {
 			ClearLine()
 			if i == curr && selected[i] {
 				ColorBrRed()
@@ -344,7 +366,7 @@ func DisplayBlock(bloc env.Block, idx *env.Idxs) (env.Object, bool) {
 			ascii, keyCode, err := GetChar()
 
 			if (ascii == 3 || ascii == 27) || err != nil {
-				return bloc, true // Return full block on Ctrl+C or Esc
+				return original, true // Return full value on Ctrl+C or Esc
 			}
 
 			if ascii == 32 { // space
@@ -355,17 +377,15 @@ func DisplayBlock(bloc env.Block, idx *env.Idxs) (env.Object, bool) {
 			if ascii == 13 {
 				if len(selected) > 0 {
 					out := make([]env.Object, 0, len(selected))
-					for i, ob := range bloc.Series.S {
-						if selected[i] {
-							if v, ok := ob.(env.Object); ok {
-								out = append(out, v)
-							}
+					for i, ob := range items {
+						if selected[i] && ob != nil {
+							out = append(out, ob)
 						}
 					}
-					return *env.NewBlock(*env.NewTSeries(out)), false
+					return makeSelection(out), false
 				}
 				if curr < totalItems {
-					return bloc.Series.Get(curr), false // Return selected item on Enter
+					return items[curr], false // Return selected item on Enter
 				}
 				return nil, true
 			}
@@ -391,7 +411,7 @@ func DisplayBlock(bloc env.Block, idx *env.Idxs) (env.Object, bool) {
 		}
 	}
 
-	// Full-screen paginated mode for blocks that need pagination
+	// Full-screen paginated mode for values that need pagination
 	HideCur()
 	currentPage := 0
 	localCurr := 0
@@ -408,7 +428,7 @@ DODO:
 	if end > totalItems {
 		end = totalItems
 	}
-	displayedItems := bloc.Series.S[start:end]
+	displayedItems := items[start:end]
 	displayLen := len(displayedItems)
 	totalLines := 0
 	for i := 0; i < pageSize; i++ {
@@ -428,17 +448,7 @@ DODO:
 			} else {
 				termPrint(tableFooter(" ", cols))
 			}
-			var valueStr string
-			switch ob := v.(type) {
-			case env.Object:
-				if mode == 0 {
-					valueStr = ob.Print(*idx)
-				} else {
-					valueStr = ob.Inspect(*idx)
-				}
-			default:
-				valueStr = fmt.Sprint(ob)
-			}
+			valueStr := DisplayValueText(v, idx, mode != 0)
 			termPrintln(fitEntry(valueStr, max(0, cols-2)))
 			// Count the actual number of lines this entry takes (including newlines in the value)
 			totalLines += 1
@@ -462,7 +472,7 @@ DODO:
 
 		if (ascii == 3 || ascii == 27) || err != nil {
 			ShowCur()
-			return nil, true
+			return original, true
 		}
 
 		if ascii == 32 { // space
@@ -474,19 +484,17 @@ DODO:
 		if ascii == 13 {
 			if len(selected) > 0 {
 				out := make([]env.Object, 0, len(selected))
-				for i, ob := range bloc.Series.S {
-					if selected[i] {
-						if v, ok := ob.(env.Object); ok {
-							out = append(out, v)
-						}
+				for i, ob := range items {
+					if selected[i] && ob != nil {
+						out = append(out, ob)
 					}
 				}
 				ShowCur()
-				return *env.NewBlock(*env.NewTSeries(out)), false
+				return makeSelection(out), false
 			}
 			globalIndex := start + localCurr
 			if globalIndex < totalItems {
-				return bloc.Series.Get(globalIndex), false
+				return items[globalIndex], false
 			}
 			return nil, true // Fallback if out of bounds
 		}

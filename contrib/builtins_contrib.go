@@ -16,6 +16,7 @@ import (
 	"github.com/refaktor/rye/contrib/ollama"
 	"github.com/refaktor/rye/contrib/postmark"
 	"github.com/refaktor/rye/contrib/ryeopenai"
+	"github.com/refaktor/rye/contrib/screenshot"
 	"github.com/refaktor/rye/contrib/tailscale"
 	"github.com/refaktor/rye/env"
 	"github.com/refaktor/rye/evaldo"
@@ -52,13 +53,13 @@ var surfRegistrationFuncs []func(*env.ProgramState, *map[string]int)
 
 func RegisterBuiltins(ps *env.ProgramState, builtinNames *map[string]int) {
 	RegisterBuiltins2(Builtins_contrib, ps, "contrib", builtinNames)
-	// RegisterBuiltins2(arkecs.Builtins_arkecs, ps, "arkecs", builtinNames)
 	RegisterBuiltins2(aws.Builtins_aws, ps, "aws", builtinNames)
 	RegisterBuiltins2(bleve.Builtins_bleve, ps, "bleve", builtinNames)
 	RegisterBuiltins2(ollama.Builtins_ollama, ps, "ollama", builtinNames)
 	RegisterBuiltins2(postmark.Builtins_postmark, ps, "postmark", builtinNames)
 	RegisterBuiltins2(ryeopenai.Builtins_openai, ps, "openai", builtinNames)
 	RegisterBuiltins2(maxmind.Builtins_maxmind, ps, "maxmind", builtinNames)
+	RegisterBuiltins2(screenshot.Builtins_screenshot, ps, "screenshot", builtinNames)
 	evaldo.RegisterBuiltinsInContext(tailscale.Builtins_tailscale, ps, "tailscale")
 	evaldo.RegisterBuiltinsInContext(genai.Builtins_genai, ps, "genai")
 	//	RegisterBuiltinsInContext(Builtins_prometheus, ps, "prometheus")

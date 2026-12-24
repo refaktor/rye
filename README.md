@@ -170,6 +170,8 @@ Thanks to @kseistrup for Arch package and @stefanb for Homebrew.
 - **[Blog](https://ryelang.org/blog/)** - Latest updates and development news
 - **[Function reference](https://ryelang.org/info/)** - Auto generated from tests and docs above builtin definitions
 - **[Examples folder](./examples/)** - Code examples and demos
+- **[Security guide](./security/README.md)** - Sandboxing (seccomp/Landlock) and embedded/scoped code-signing policies
+- **[Building secure Rye apps](./security/BUILD_SECURE.md)** - Embedded policies, `/etc/rye` scoped policies, and `require_codesig` builds
 - **[Asciinema demos](https://asciinema.org/~refaktor)** - Interactive terminal demos
 
 ## Extensions and Related Projects

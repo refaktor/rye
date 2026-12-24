@@ -42,6 +42,16 @@ func DisplayRyeValue(ps *env.ProgramState, arg0 env.Object, interactive bool) (e
 		case *env.RyeCtx:
 			obj, _ := term.ExploreContext(bloc, ps.Idx)
 			return obj, ""
+		case env.List:
+			obj, esc := term.DisplayList(bloc, ps.Idx)
+			if !esc {
+				return obj, ""
+			}
+		case *env.List:
+			obj, esc := term.DisplayList(*bloc, ps.Idx)
+			if !esc {
+				return obj, ""
+			}
 		case env.Block:
 			obj, esc := term.DisplayBlock(bloc, ps.Idx)
 			if !esc {
@@ -102,7 +112,7 @@ func DisplayRyeValue(ps *env.ProgramState, arg0 env.Object, interactive bool) (e
 	}
 
 	switch obj := arg0.(type) {
-	case env.Block, *env.Block, env.Dict, *env.Dict:
+	case env.Block, *env.Block, env.List, *env.List, env.Dict, *env.Dict:
 		// Use the same compact collection summary as tables and explore.
 		return arg0, p + term.CompactValueText(obj, ps.Idx, false)
 	case env.Table:
@@ -154,7 +164,7 @@ var builtins_printing_extra = map[string]*env.Builtin{
 
 	// Selection and cancellation behave like the former display builtin.
 	// Args:
-	// * value: Block, Dict, Table, TableRow, Markdown, or Error to explore
+	// * value: Block, List, Dict, Table, TableRow, Markdown, or Error to explore
 	// Returns:
 	// * the selected item or the original value when cancelled
 	// Example:
@@ -172,7 +182,7 @@ var builtins_printing_extra = map[string]*env.Builtin{
 	// Example:
 	// _.. [1 2 3]
 	// Args:
-	// * value: Block, Dict, Table, TableRow, Markdown, or Error to explore interactively
+	// * value: Block, List, Dict, Table, TableRow, Markdown, or Error to explore interactively
 	// Returns:
 	// * the selected value or the original value when user exits
 	"_..": {

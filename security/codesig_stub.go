@@ -1,36 +1,42 @@
 //go:build windows
 // +build windows
 
-// codesig_stub.go - Code signature verification for Rye scripts (Windows version)
+// codesig_stub.go - Code signature key file loading for Windows.
 //
-// Code signing is configured through security policies (.ryesec, /etc/rye/*.yaml, or embedded).
-// Public keys can be specified inline in the policy or loaded from a separate file.
+// Code signing is configured through embedded policies, root-owned system
+// policies (/etc/rye/*.yaml), or a require_codesig build.
 //
 // Note: On Windows, root ownership checks are not performed.
+
 package security
 
 import (
 	"bufio"
-	"crypto/ed25519"
-	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
-// TrustedPublicKeys stores the list of trusted public keys
-var TrustedPublicKeys []ed25519.PublicKey
-
-// CurrentCodeSigEnabled indicates whether code signature verification is currently enabled
-var CurrentCodeSigEnabled bool
-
-// LoadPublicKeysFromFile loads trusted public keys from a file
-// On Windows, we only check that the file is not world-writable (no root ownership check)
+// LoadPublicKeysFromFile replaces trusted public keys from a key file.
 func LoadPublicKeysFromFile(filePath string) error {
-	// Check file permissions
+	return loadPublicKeysFile(filePath, true)
+}
+
+// AppendPublicKeysFromFile appends trusted public keys from a key file.
+func AppendPublicKeysFromFile(filePath string) error {
+	return loadPublicKeysFile(filePath, false)
+}
+
+// loadPublicKeysFile loads trusted public keys from a file.
+// The file and its directory must not be group/other writable.
+func loadPublicKeysFile(filePath string, replace bool) error {
 	fileInfo, err := os.Stat(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to stat public keys file: %w", err)
+	}
+	if !fileInfo.Mode().IsRegular() {
+		return fmt.Errorf("public keys file %s is not a regular file", filePath)
 	}
 
 	mode := fileInfo.Mode()
@@ -38,14 +44,21 @@ func LoadPublicKeysFromFile(filePath string) error {
 		return fmt.Errorf("public keys file %s has insecure permissions: %s", filePath, mode.String())
 	}
 
-	// Open the file
+	dirPath := filepath.Dir(filePath)
+	dirInfo, err := os.Stat(dirPath)
+	if err != nil {
+		return fmt.Errorf("failed to stat public keys directory: %w", err)
+	}
+	if err := verifyFileSecure(dirPath, dirInfo); err != nil {
+		return fmt.Errorf("public keys directory %s is insecure: %w", dirPath, err)
+	}
+
 	file, err := os.Open(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to open public keys file: %w", err)
 	}
 	defer file.Close()
 
-	// Read the file line by line
 	var keys []string
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -55,58 +68,12 @@ func LoadPublicKeysFromFile(filePath string) error {
 		}
 		keys = append(keys, line)
 	}
-
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("error reading public keys file: %w", err)
 	}
-
 	if len(keys) == 0 {
 		return fmt.Errorf("no valid public keys found in %s", filePath)
 	}
 
-	return LoadPublicKeysFromStrings(keys)
-}
-
-// LoadPublicKeysFromStrings loads trusted public keys from a slice of hex-encoded strings
-func LoadPublicKeysFromStrings(hexKeys []string) error {
-	TrustedPublicKeys = nil
-
-	for i, hexKey := range hexKeys {
-		if strings.TrimSpace(hexKey) == "" {
-			continue
-		}
-
-		pubKeyBytes, err := hex.DecodeString(hexKey)
-		if err != nil {
-			return fmt.Errorf("invalid public key format at index %d: %w", i, err)
-		}
-
-		if len(pubKeyBytes) != ed25519.PublicKeySize {
-			return fmt.Errorf("invalid public key length at index %d: expected %d bytes, got %d",
-				i, ed25519.PublicKeySize, len(pubKeyBytes))
-		}
-
-		TrustedPublicKeys = append(TrustedPublicKeys, ed25519.PublicKey(pubKeyBytes))
-	}
-
-	if len(TrustedPublicKeys) == 0 {
-		return fmt.Errorf("no valid public keys provided")
-	}
-
-	return nil
-}
-
-// VerifySignature verifies a signature against the content using trusted public keys
-func VerifySignature(content []byte, signature []byte) bool {
-	if !CurrentCodeSigEnabled {
-		return true
-	}
-
-	for _, pubKey := range TrustedPublicKeys {
-		if ed25519.Verify(pubKey, content, signature) {
-			return true
-		}
-	}
-
-	return false
+	return loadPublicKeysFromStrings(keys, replace)
 }

@@ -215,6 +215,7 @@ type Repl struct {
 	stack         *env.EyrStack // part of PS no ... move there, remove here
 	prevResult    env.Object
 	captureStdout bool
+	replaying     bool
 }
 
 func (r *Repl) recieveMessage(message string) {
@@ -233,6 +234,18 @@ func (r *Repl) recieveLine(line string) string {
 		fmt.Println() // Add newline after result
 	}
 	return res
+}
+
+func (r *Repl) replayHistory(commands []string) {
+	r.replaying = true
+	defer func() { r.replaying = false }()
+	for _, command := range commands {
+		trimmed := strings.TrimSpace(command)
+		if trimmed == "" || strings.HasPrefix(trimmed, ";#") {
+			continue
+		}
+		r.recieveLine(command)
+	}
 }
 
 func (r *Repl) evalLine(es *env.ProgramState, code string) string {
@@ -453,7 +466,9 @@ func (r *Repl) evalLine(es *env.ProgramState, code string) string {
 			// STDOUT CAPTURE END
 			output = capturedOutput + output
 		}
-		r.ml.AppendHistory(code)
+		if !r.replaying {
+			r.ml.AppendHistory(code)
+		}
 
 		es.ReturnFlag = false
 		es.ErrorFlag = false
@@ -467,7 +482,9 @@ func (r *Repl) evalLine(es *env.ProgramState, code string) string {
 		return output
 	}
 
-	r.ml.AppendHistory(code)
+	if !r.replaying {
+		r.ml.AppendHistory(code)
+	}
 	return output
 }
 
@@ -606,7 +623,14 @@ func isCursorAtBottom() bool { // TODO --- doesn't seem to work and probably don
 	return true || os.Getenv("TERM_LINES") != "" && os.Getenv("TERM_LINES") == os.Getenv("TERM_ROW")
 }
 
-func DoRyeRepl(es *env.ProgramState, dialect string, showResults bool, localHist bool, histFile string, initial ...env.Object) { // here because of some odd options we were experimentally adding
+func DoRyeRepl(es *env.ProgramState, dialect string, showResults bool, localHist bool, histFile string, initial ...env.Object) {
+	DoRyeReplWithOptions(es, dialect, showResults, localHist, histFile, false, initial...)
+}
+
+// DoRyeReplWithOptions starts the console. When replayHist is true (and
+// localHist is enabled), all entries loaded from the local history file are
+// evaluated in order before the interactive prompt starts.
+func DoRyeReplWithOptions(es *env.ProgramState, dialect string, showResults bool, localHist bool, histFile string, replayHist bool, initial ...env.Object) { // here because of some odd options we were experimentally adding
 	// Configure log to not include date/time prefix for cleaner output
 	log.SetFlags(0)
 
@@ -724,6 +748,11 @@ func DoRyeRepl(es *env.ProgramState, dialect string, showResults bool, localHist
 		} else {
 			fmt.Printf("Read %d history entries\n", count)
 		}
+	}
+
+	var replayCommands []string
+	if replayHist && localHist {
+		replayCommands = ml.GetHistoryLast(term.HistoryLimit)
 	}
 
 	// Add timestamp and CWD comment to history start
@@ -864,6 +893,11 @@ func DoRyeRepl(es *env.ProgramState, dialect string, showResults bool, localHist
 
 		return
 	})
+
+	// Replay loaded local history commands before starting the interactive prompt.
+	if len(replayCommands) > 0 {
+		r.replayHistory(replayCommands)
+	}
 
 	// Create context with timeout to prevent potential deadlocks
 	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)

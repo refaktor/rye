@@ -27,19 +27,9 @@ var Builtins_flui = map[string]*env.Builtin{
 			case *env.Dict:
 				obj, esc = term.DisplayDict(*val, ps.Idx)
 			case env.List:
-				// Convert list to block for display
-				bloc := env.NewBlock(*env.NewTSeries(make([]env.Object, len(val.Data))))
-				for i, item := range val.Data {
-					bloc.Series.S[i] = env.ToRyeValue(item)
-				}
-				obj, esc = term.DisplayBlock(*bloc, ps.Idx)
+				obj, esc = term.DisplayList(val, ps.Idx)
 			case *env.List:
-				// Convert list to block for display
-				bloc := env.NewBlock(*env.NewTSeries(make([]env.Object, len(val.Data))))
-				for i, item := range val.Data {
-					bloc.Series.S[i] = env.ToRyeValue(item)
-				}
-				obj, esc = term.DisplayBlock(*bloc, ps.Idx)
+				obj, esc = term.DisplayList(*val, ps.Idx)
 			case env.Table:
 				obj, esc = term.DisplayTable(val, ps.Idx)
 			case *env.Table:
@@ -49,7 +39,7 @@ var Builtins_flui = map[string]*env.Builtin{
 			case *env.TableRow:
 				obj, esc = term.DisplayTableRow(*val, ps.Idx)
 			default:
-				return evaldo.MakeArgError(ps, 1, []env.Type{env.BlockType, env.DictType, env.ListType, env.TableType}, "select")
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.BlockType, env.DictType, env.ListType, env.TableType, env.TableRowType}, "select")
 			}
 			if esc {
 				ps.FailureFlag = true

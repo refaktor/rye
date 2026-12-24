@@ -137,3 +137,27 @@ func TestLoadXlsxRowWiderThanHeaderReturnsError(t *testing.T) {
 		t.Fatalf("unexpected error: %v", result)
 	}
 }
+
+func TestSaveXlsxWritesVoidAsEmptyCell(t *testing.T) {
+	ps := env.NewProgramState()
+	table := env.NewTable([]string{"a", "b"})
+	table.AddRow(*env.NewTableRow([]any{*env.NewInteger(1), env.Void{}}, table))
+	path := filepath.Join(t.TempDir(), "void.xlsx")
+
+	saved := Builtins_table_files["file-uri//Save\\xlsx"].Fn(ps, *env.NewUri1(ps.Idx, "file://"+path), *table, nil, nil, nil)
+	if ps.ErrorFlag || ps.FailureFlag {
+		t.Fatalf("save failed: %v", saved)
+	}
+
+	loaded := Builtins_table_files["file-uri//Load\\xlsx"].Fn(ps, *env.NewUri1(ps.Idx, "file://"+path), nil, nil, nil, nil)
+	if ps.ErrorFlag || ps.FailureFlag {
+		t.Fatalf("load failed: %v", loaded)
+	}
+	got, ok := loaded.(env.Table)
+	if !ok || len(got.Rows) != 1 || len(got.Rows[0].Values) != 2 {
+		t.Fatalf("unexpected reloaded table: %#v", loaded)
+	}
+	if v, ok := got.Rows[0].Values[1].(env.String); !ok || v.Value != "" {
+		t.Fatalf("void cell reloaded as %#v, want empty string", got.Rows[0].Values[1])
+	}
+}

@@ -998,146 +998,6 @@ func EvaluateLoadedValue(ps *env.ProgramState, block_ env.Object, script_ string
 var ShowResults bool
 
 var builtins = map[string]*env.Builtin{
-	/* "compile-fast": {
-		Argsn: 1,
-		Doc:   "Takes a block of code and compiles it to function pointers for the fast evaluator.",
-		Pure:  true,
-		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			switch bloc := arg0.(type) {
-			case env.Block:
-				ser := ps.Ser
-				ps.Ser = bloc.Series
-				program := Rye0_CompileBlock(ps)
-				ps.Ser = ser
-				return *env.NewNative(ps.Idx, program, "compiled-program")
-			default:
-				return MakeArgError(ps, 1, []env.Type{env.BlockType}, "compile-fast")
-			}
-		},
-	},
-
-	"execute-fast": {
-		Effect: env.EffIO,
-		Argsn: 1,
-		Doc:   "Takes a compiled program and executes it using the fast evaluator.",
-		Pure:  true,
-		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			switch prog := arg0.(type) {
-			case env.Native:
-				if ps.Idx.GetWord(prog.Kind.Index) == "compiled-program" {
-					// Create a VM
-					vm := NewRye0VM(ps.Ctx, ps.PCtx, ps.Gen, ps.Idx)
-
-					// Execute the program
-					program := prog.Value.(*Program)
-					result, err := vm.Execute(program)
-					if err != nil {
-						ps.ErrorFlag = true
-						return env.NewError(err.Error())
-					}
-					return result
-				}
-				return MakeBuiltinError(ps, "Expected a compiled program", "execute-fast")
-			default:
-				return MakeArgError(ps, 1, []env.Type{env.NativeType}, "execute-fast")
-			}
-		},
-	},
-
-	"compile-fast\\debug": {
-		Effect: env.EffOutput,
-		Argsn: 1,
-		Doc:   "Takes a block of code and compiles it to function pointers for the fast evaluator, printing debug info.",
-		Pure:  true,
-		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			switch bloc := arg0.(type) {
-			case env.Block:
-				// Save original position
-				origPos := bloc.Series.GetPos()
-
-				// Print header
-				fmt.Println("\n=== Compiling to function pointers ===")
-				fmt.Println("Block:", bloc.Print(*ps.Idx))
-
-				// Iterate through each object in the block and print what's being compiled
-				for i := 0; i < bloc.Series.Len(); i++ {
-					obj := bloc.Series.Get(i)
-					fmt.Printf("\nCompiling object %d: %s (type: %s)\n", i, obj.Print(*ps.Idx), NameOfRyeType(obj.Type()))
-
-					// Create a temporary series with just this object
-					tempSeries := *env.NewTSeries([]env.Object{obj})
-					tempPS := env.NewProgramStateOLD(tempSeries, ps.Idx)
-					tempPS.Ctx = ps.Ctx
-					tempPS.Dialect = ps.Dialect
-
-					// Compile just this object and print info about the instruction
-					instr := Rye0_CompileExpression(tempPS)
-					fmt.Printf("  -> Created function pointer: %T\n", instr)
-
-					// Print what the instruction does (simplified description)
-					switch obj.Type() {
-					case env.IntegerType, env.DecimalType, env.StringType:
-						fmt.Print("  -> Action: Push literal value onto stack\n")
-					case env.WordType:
-						fmt.Print("  -> Action: Evaluate word and push result onto stack\n")
-					case env.BlockType:
-						fmt.Print("  -> Action: Create block object and push onto stack\n")
-					case env.SetwordType:
-						fmt.Print("  -> Action: Set word to value\n")
-					case env.ModwordType:
-						fmt.Print("  -> Action: Modify word with value\n")
-					default:
-						fmt.Print("  -> Action: Handle object based on type\n")
-					}
-				}
-
-				// Reset position
-				bloc.Series.SetPos(origPos)
-
-				// Compile the whole block
-				ser := ps.Ser
-				ps.Ser = bloc.Series
-				program := Rye0_CompileBlock(ps)
-				ps.Ser = ser
-
-				fmt.Printf("\nCompiled %d instructions into program\n", len(program.code))
-				fmt.Print("=== End compilation ===\n\n")
-
-				return *env.NewNative(ps.Idx, program, "compiled-program")
-			default:
-				return MakeArgError(ps, 1, []env.Type{env.BlockType}, "compile-fast/debug")
-			}
-		},
-	},
-
-	// Tests:
-	// ; equal  { do-fast { 123 + 123 } } 246
-	// ; error  { do-fast { 123 + } }
-	// ; equal  { do-fast { _+ _+ 12 23 34 } } 69
-	// ; equal  { do-fast { 12 * 23 |+ 34 } } 310
-	// ; equal  { do-fast { ( 12 * 23 ) + 34 } } 310
-	// ; equal  { do-fast { 12 * 23 | + 34 } } 310
-	// ; equal  { do-fast { 12 * 23 :a + 34 } } 310
-	"do-fast": {
-		Effect: env.EffIO,
-		Argsn: 1,
-		Doc:   "Takes a block of code and does (runs) it using the fast evaluator.",
-		Pure:  true,
-		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			switch bloc := arg0.(type) {
-			case env.Block:
-				ser := ps.Ser
-				ps.Ser = bloc.Series
-				ps.Dialect = env.Rye2Dialect
-				Rye0_FastEvalBlock(ps)
-				ps.Ser = ser
-				return ps.Res
-			default:
-				return MakeArgError(ps, 1, []env.Type{env.BlockType}, "do-fast")
-			}
-		},
-	}, */
-
 	// There is require with arity 2 below which makes more sense
 	// error { 1 = 0 |require |type? }
 	/* "require": {
@@ -2789,9 +2649,12 @@ var builtins = map[string]*env.Builtin{
 				if cond.Value > 0 {
 					switch arg := arg1.(type) {
 					case env.Integer:
-						ps.Ctx.Mod(ps.Args[0], arg)
+						if ps.ArgCtx != ps.Ctx || len(ps.Args) < 1 {
+							return MakeBuiltinError(ps, "No matching function frame.", "recur-if\\1")
+						}
+						ps.Ctx.BindParameter(ps.Args[0], arg)
 						ps.Ser.Reset()
-						return nil
+						return arg
 					default:
 						return MakeArgError(ps, 2, []env.Type{env.IntegerType}, "recur-if\\1")
 					}
@@ -2824,8 +2687,11 @@ var builtins = map[string]*env.Builtin{
 					case env.Integer:
 						switch argi2 := arg2.(type) {
 						case env.Integer:
-							ps.Ctx.Set(ps.Args[0], argi1)
-							ps.Ctx.Set(ps.Args[1], argi2)
+							if ps.ArgCtx != ps.Ctx || len(ps.Args) < 2 {
+								return MakeBuiltinError(ps, "No matching function frame.", "recur-if\\2")
+							}
+							ps.Ctx.BindParameter(ps.Args[0], argi1)
+							ps.Ctx.BindParameter(ps.Args[1], argi2)
 							ps.Ser.Reset()
 							return ps.Res
 						default:
@@ -2866,9 +2732,12 @@ var builtins = map[string]*env.Builtin{
 						case env.Integer:
 							switch argi3 := arg3.(type) {
 							case env.Integer:
-								ps.Ctx.Set(ps.Args[0], argi1)
-								ps.Ctx.Set(ps.Args[1], argi2)
-								ps.Ctx.Set(ps.Args[2], argi3)
+								if ps.ArgCtx != ps.Ctx || len(ps.Args) < 3 {
+									return MakeBuiltinError(ps, "No matching function frame.", "recur-if\\3")
+								}
+								ps.Ctx.BindParameter(ps.Args[0], argi1)
+								ps.Ctx.BindParameter(ps.Args[1], argi2)
+								ps.Ctx.BindParameter(ps.Args[2], argi3)
 								ps.Ser.Reset()
 								return ps.Res
 							default:
@@ -2978,7 +2847,7 @@ func executeInitializationCode(ps *env.ProgramState) {
 	initState.Ctx = ps.Ctx
 	initState.PCtx = ps.PCtx
 	initState.Gen = ps.Gen
-	block := loader.LoadString(initCode, false, initState)
+	block := loader.LoadStringTrusted(initCode, initState)
 	if loadedBlock, ok := block.(env.Block); ok {
 		initState.Ser = loadedBlock.Series
 		Eval(initState)

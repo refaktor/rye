@@ -227,14 +227,21 @@ func (e *RyeCtx) Clear() {
 // escape path, not part of ordinary call acquisition or release.
 // As with context mutation, callers must provide execution-local ownership.
 func (e *RyeCtx) Preserve() {
-	seen := make(map[*RyeCtx]struct{})
+	// Mark along the fast pointer's entire path. If it catches the slow
+	// pointer it has already visited every ancestor in the cycle.
+	slow := e
 	for e != nil {
-		if _, ok := seen[e]; ok {
-			return
-		}
-		seen[e] = struct{}{}
 		e.IsClosure = true
 		e = e.Parent
+		if e == nil {
+			return
+		}
+		e.IsClosure = true
+		e = e.Parent
+		slow = slow.Parent
+		if e == slow {
+			return
+		}
 	}
 }
 
@@ -594,9 +601,17 @@ func (e *RyeCtx) Set(word int, val Object) Object {
 	}
 }
 
+// BindParameter installs a constant local, replacing any old binding (fn\inside).
+// A fresh call context has no variable flags to remove.
+func (e *RyeCtx) BindParameter(word int, val Object) {
+	e.state[word] = val
+	if len(e.varFlags) != 0 {
+		delete(e.varFlags, word)
+	}
+}
+
 // SetVar sets a word in the context, marking it as a variable (mutable with word::).
 // Unlike Set, it allows overwriting existing values.
-// Used when binding function arguments so they can be modified inside the function body.
 func (e *RyeCtx) SetVar(word int, val Object) Object {
 	e.state[word] = val
 	e.varFlags[word] = true
@@ -1075,6 +1090,7 @@ type ProgramState struct {
 	PCtx          *RyeCtx // Env object () -- pure countext
 	Idx           *Idxs   // Idx object (index of words)
 	Args          []int   // names of current arguments (indexes of names)
+	ArgCtx        *RyeCtx // frame owning Args; nil outside a function body
 	Gen           *Gen    // map[int]map[int]Object  // list of Generic kinds / code
 	Inj           Object  // Injected first value in a block evaluation
 	Injnow        bool
@@ -1111,10 +1127,8 @@ type ProgramState struct {
 type DoDialect int
 
 const (
-	Rye2Dialect  DoDialect = 1
-	EyrDialect   DoDialect = 2
-	Rye0Dialect  DoDialect = 3
-	Rye00Dialect DoDialect = 4 // Simplified dialect for builtins and integers
+	Rye2Dialect DoDialect = 1
+	EyrDialect  DoDialect = 2
 )
 
 func NewProgramStateOLD(ser TSeries, idx *Idxs) *ProgramState {

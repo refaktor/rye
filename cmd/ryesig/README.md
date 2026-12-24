@@ -1,29 +1,21 @@
 # ryesig - Rye Script Signing Tool
 
 A command-line tool for signing and verifying Rye scripts using Ed25519 signatures.
-
-## Overview
-
-`ryesig` is a tool for managing code signatures for Rye scripts. It provides functionality to:
-
-- Generate Ed25519 key pairs for signing
-- Sign Rye scripts with a private key
-- Verify Rye scripts using a public key
-- Check if a script has a signature
-
-This tool is designed to work with Rye's built-in code signing verification system, which can automatically verify signatures when running scripts.
+It shares the exact signature parser/formatter with the Rye loader.
 
 ## Installation
 
-The `ryesig` tool is included in the Rye repository under `cmd/ryesig/`. To use it:
+Build it from the repository:
 
 ```bash
-# Run directly
-rye cmd/ryesig/main.rye [options] [script-path]
+go build -o ryesig ./cmd/ryesig
+./ryesig --help
+```
 
-# Or build it as an executable
-rye build cmd/ryesig/main.rye -o ryesig
-./ryesig [options] [script-path]
+Or run directly:
+
+```bash
+go run ./cmd/ryesig --help
 ```
 
 ## Usage
@@ -31,87 +23,140 @@ rye build cmd/ryesig/main.rye -o ryesig
 ### Generate a Key Pair
 
 ```bash
-rye cmd/ryesig/main.rye --generate [output-path]
+./ryesig --generate [output-path]
 ```
 
-This generates a new Ed25519 key pair and saves them to `[output-path].pub` and `[output-path].priv`. If no output path is specified, it defaults to `keys`.
+Creates `[output-path].pub` and `[output-path].priv`. If no path is given, it defaults
+to `keys`. Private key files are written with mode `0600`. Existing files are not
+overwritten unless `--force` is passed.
 
 Example:
+
 ```bash
-rye cmd/ryesig/main.rye --generate my_keys
+./ryesig --generate my_keys
 # Creates my_keys.pub and my_keys.priv
 ```
 
 ### Sign a Script
 
 ```bash
-rye cmd/ryesig/main.rye --sign [private-key-path] [script-path]
+./ryesig --sign <private-key-path> <script-path>
 ```
 
-This signs the script at `[script-path]` using the private key at `[private-key-path]`. The signature is added to the end of the script file.
+Signs the exact script bytes and appends the final trailer:
+
+```text
+;ryesig <hex-encoded-ed25519-signature>
+```
+
+If the script already has a valid trailer, it is removed before signing so the latest
+content is signed exactly once. A malformed existing trailer is rejected.
 
 Example:
+
 ```bash
-rye cmd/ryesig/main.rye --sign my_keys.priv my_script.rye
+./ryesig --sign my_keys.priv my_script.rye
 ```
 
 ### Verify a Script
 
 ```bash
-rye cmd/ryesig/main.rye --verify [public-key-path] [script-path]
+./ryesig --verify <public-key-path> <script-path>
 ```
 
-This verifies the signature of the script at `[script-path]` using the public key at `[public-key-path]`.
+Verifies the trailer signature against the exact signed payload.
 
 Example:
-```bash
-rye cmd/ryesig/main.rye --verify my_keys.pub my_script.rye
-```
-
-### Check if a Script Has a Signature
 
 ```bash
-rye cmd/ryesig/main.rye --check [script-path]
+./ryesig --verify my_keys.pub my_script.rye
 ```
 
-This checks if the script at `[script-path]` has a signature. It does not verify the signature.
+### Check a Script Trailer
 
-Example:
 ```bash
-rye cmd/ryesig/main.rye --check my_script.rye
+./ryesig --check <script-path>
 ```
+
+Checks that the script ends with a well-formed `;ryesig <hex>` trailer. This does not
+verify the signature cryptographically; use `--verify` for that.
+
+### Sign a Project Manifest
+
+```bash
+./ryesig --sign-project --key <private-key> --root <project-root> --manifest <manifest-path>
+```
+
+Walks `<project-root>`, hashes every `*.rye` file, and writes a signed manifest plus a
+`.sig` sidecar. List the manifest in a policy's `project_manifests` so imported files
+covered by the manifest do not each need their own trailer.
+
+### Verify a Project Manifest
+
+```bash
+./ryesig --verify-project --key <public-key> --manifest <manifest-path>
+```
+
+Verifies the manifest signature and that every listed file still matches its hash.
 
 ## Options
 
 - `--help`, `-h`: Show help message
 - `--generate`, `-g [path]`: Generate a new Ed25519 key pair and save to `[path]`
-- `--sign`, `-s [key-path]`: Sign the script using the private key at `[key-path]`
-- `--verify`, `-v [key-path]`: Verify the script using the public key at `[key-path]`
-- `--check`, `-c`: Check if the script has a valid signature
-- `--output`, `-o [path]`: Output path for generated files (default: same as input)
-- `--force`, `-f`: Force overwrite of existing files
+- `--sign`, `-s <key-path>`: Sign the script using the private key at `<key-path>`
+- `--verify`, `-v <key-path>`: Verify the script using the public key at `<key-path>`
+- `--check`, `-c`: Check that the script has a well-formed signature trailer
+- `--sign-project`, `-sp`: Sign a project manifest covering all `*.rye` files
+- `--verify-project`, `-vp`: Verify a project manifest and all listed files
+- `--key`, `-k <path>`: Key path for project commands
+- `--root <path>`: Project root for `--sign-project`
+- `--manifest`, `-m <path>`: Manifest path for project commands
+- `--output`, `-o <path>`: Output path for generated files
+- `--force`, `-f`: Force overwrite of existing key files
 
 ## Signature Format
 
-The signature is added to the end of the script file in the following format:
+The trailer must be the final line of the script:
 
-```
-;ryesig <hex-encoded-signature>
+```text
+;ryesig <128-hex-char-ed25519-signature>
 ```
 
-This format is compatible with Rye's built-in code signing verification system.
+The signed payload is the exact byte content before the line separator preceding the
+trailer line. No whitespace trimming is performed, and no code may follow the trailer
+(only one optional final newline is allowed).
 
 ## Security Considerations
 
-- Keep your private key secure. Anyone with access to your private key can sign scripts that will be verified as coming from you.
-- The public key can be shared freely and should be distributed to users who need to verify your scripts.
-- For system-wide script verification, place the public key in a `.codepks` file in the same directory as the script.
+- Keep your private key secure and offline. Anyone with the private key can sign scripts.
+- Public keys can be shared freely and belong in policies or `/etc/rye/trusted_keys`.
+- Only public keys belong on runtime hosts.
+- Do not rely on user-writable local files for enforcement.
 
 ## Integration with Rye's Code Signing System
 
-This tool is designed to work with Rye's built-in code signing verification system. When a script is run, Rye can automatically verify its signature if:
+Rye enforces signatures when a policy enables `codesig` (root-owned system policy,
+scoped `/etc/rye/policies/*.yaml`, or an embedded policy). For a non-skippable production
+binary, build with the embedded policy and the `require_codesig` tag:
 
-1. The `--codesig` flag is used when running the script, or
-2. A `.codepks` file containing trusted public keys is present in the script's directory
+```bash
+go build -o ryesig ./cmd/ryesig
+./ryesig --generate release-key
+./ryesig --sign release-key.priv main.rye
+# Put release-key.pub in the embedded policy, then:
+./build_secure -policy policy.yaml -require-codesig -output rye-locked
+```
 
-For more information on Rye's code signing system, see the [security documentation](../../security/README.md).
+For details, see the [security documentation](../../security/README.md).
+
+## Testing
+
+```bash
+go test ./cmd/ryesig
+go test ./security ./loader
+```
+
+`go test ./cmd/ryesig` includes a full-circle locked-build integration test that builds
+this tool, generates keys/policy, builds a `require_codesig` binary via a temporary
+`go -overlay`, and verifies both signed execution and rejection paths. Use `-short` to
+skip the build-heavy integration test.

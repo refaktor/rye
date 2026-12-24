@@ -125,6 +125,7 @@ var builtins_functions = map[string]*env.Builtin{
 	// * body: Block containing the function body code
 	// Returns:
 	// * function object with the specified parameters
+	"fn\\v": {Effect: env.EffNone, Argsn: 2, Pure: true, Doc: "Creates a lexical function with positional validation rules and optional final returns: rules.", Fn: newValidatedFunction},
 	"fn": {
 		Effect: env.EffNone,
 		Argsn:  2,
@@ -639,6 +640,10 @@ var builtins_functions = map[string]*env.Builtin{
 							string(rune(args.Series.Len()+'0')))
 					}
 
+					if fn.Contract != nil {
+						CallFunctionArgsN(fn, ps, nil, args.Series.GetAll()[:fn.Argsn]...)
+						return ps.Res
+					}
 					// Save current series position
 					ser := ps.Ser
 
@@ -651,21 +656,17 @@ var builtins_functions = map[string]*env.Builtin{
 					}
 					defer returnContextToPool(ctx, fromPool)
 
+					if !validateFunctionSpec(&fn, ps) {
+						return ps.Res
+					}
+					callerArgs, callerArgCtx := ps.Args, ps.ArgCtx
+					defer func() { ps.Args, ps.ArgCtx = callerArgs, callerArgCtx }()
+					ps.Args, ps.ArgCtx = make([]int, fn.Argsn), ctx
 					// Bind arguments to parameters
 					for i := 0; i < fn.Argsn; i++ {
-						if i < args.Series.Len() {
-							// Get parameter name from function spec
-							paramWord, ok := fn.Spec.Series.Get(i).(env.Word)
-							if !ok {
-								ps.FailureFlag = true
-								ps.ErrorFlag = true
-								return env.NewError("Invalid parameter specification in function")
-							}
-
-							// TODO --- check if it exists in context .. should return error and be set? in/into dillema
-							// Bind argument to parameter
-							ctx.Mod(paramWord.Index, args.Series.Get(i))
-						}
+						index := fn.Spec.Series.Get(i).(env.Word).Index
+						ps.Args[i] = index
+						ctx.BindParameter(index, args.Series.Get(i))
 					}
 
 					// Save current context

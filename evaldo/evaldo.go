@@ -1376,6 +1376,10 @@ func CallFunctionWithArgs(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx
 	}
 }
 
+// maxFunctionArgs caps the number of parameters a function may declare. This bounds
+// argument-slot allocations derived from function specs during calls.
+const maxFunctionArgs = 1 << 16
+
 // envPool is a sync.Pool for reusing RyeCtx objects during function calls to reduce allocations
 var envPool = sync.Pool{
 	New: func() interface{} {
@@ -1384,9 +1388,13 @@ var envPool = sync.Pool{
 }
 
 // validateFunctionSpec protects argument binding from malformed embedded functions.
-func validateFunctionSpec(fn env.Function, ps *env.ProgramState) bool {
+func validateFunctionSpec(fn *env.Function, ps *env.ProgramState) bool {
 	if fn.Argsn < 0 || fn.Argsn > fn.Spec.Series.Len() {
 		ps.Res = MakeBuiltinError(ps, "Invalid function parameter count.", "function")
+		return false
+	}
+	if fn.Argsn > maxFunctionArgs {
+		ps.Res = MakeBuiltinError(ps, "Too many function parameters: "+strconv.Itoa(fn.Argsn)+" exceeds maximum of "+strconv.Itoa(maxFunctionArgs)+".", "function")
 		return false
 	}
 	for i := 0; i < fn.Argsn; i++ {
@@ -1402,20 +1410,22 @@ func validateFunctionSpec(fn env.Function, ps *env.ProgramState) bool {
 // Called from: EvalObject
 // Purpose: Main function caller in evaluator - collects args from code, sets up context, executes function body
 func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.Object, toLeft bool, ctx *env.RyeCtx, pipeSecond bool, firstVal env.Object, opword bool, dotword bool) {
-	if !validateFunctionSpec(fn, ps) {
+	if !validateFunctionSpec(&fn, ps) {
 		return
 	}
-	if fn.Argsn > len(ps.Args) {
-		ps.Args = append(ps.Args, make([]int, fn.Argsn-len(ps.Args))...)
+	if fn.Argsn > maxFunctionArgs {
+		ps.Res = MakeBuiltinError(ps, "Too many function parameters: "+strconv.Itoa(fn.Argsn)+" exceeds maximum of "+strconv.Itoa(maxFunctionArgs)+".", "function")
+		return
 	}
 	// Track call depth for top-level vs function detection
 	ps.CallDepth++
 	// Check maximum call depth (stack overflow / recursion guard).
 	// MaxCallDepth == 0 means unlimited (default); any positive value caps recursion.
 	if ps.MaxCallDepth > 0 && ps.CallDepth > ps.MaxCallDepth {
+		attemptedDepth := ps.CallDepth
 		ps.CallDepth--
 		ps.ErrorFlag = true
-		ps.Res = env.NewError2(5, "Stack overflow: call depth "+strconv.Itoa(ps.CallDepth)+" exceeded maximum of "+strconv.Itoa(ps.MaxCallDepth)+". Use `max-call-depth!` to configure the limit.")
+		ps.Res = env.NewError2(5, "Stack overflow: call depth "+strconv.Itoa(attemptedDepth)+" exceeded maximum of "+strconv.Itoa(ps.MaxCallDepth)+". Use `max-call-depth!` to configure the limit.")
 		return
 	}
 	// One defer for all cleanup: with several defers and many return paths Go
@@ -1425,7 +1435,12 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 	var fnCtxFromPool bool
 	var callerDefers []env.Block
 	defersSwapped := false
+	callerArgs, callerArgCtx := ps.Args, ps.ArgCtx
+	var savedBuf [8]int
+	var savedArgs []int
 	defer func() {
+		copy(callerArgs, savedArgs)
+		ps.Args, ps.ArgCtx = callerArgs, callerArgCtx
 		if defersSwapped {
 			ps.DeferBlocks = callerDefers
 		}
@@ -1461,7 +1476,7 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 
 	env0 := ps.Ctx
 	// Released by the defer above on argument errors as well as normal exits, after body cleanup.
-	fnCtx, fnCtxFromPool = DetermineContext(fn, ps, ctx)
+	fnCtx, fnCtxFromPool = determineContext(&fn, ps, ctx)
 
 	ii := 0
 	// Do not bind parameters until every argument has evaluated successfully.
@@ -1477,9 +1492,7 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 	}
 	if arg0 != nil {
 		if fn.Argsn > 0 {
-			index := fn.Spec.Series.Get(ii).(env.Word).Index
 			argValues[ii] = arg0
-			ps.Args[ii] = index
 			ii = 1
 		}
 	}
@@ -1488,9 +1501,7 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 	// When pipeSecond is true and arg0_ is provided, arg0_ should become arg1 (the second argument)
 	if arg0_ != nil && pipeSecond && fn.Argsn > 1 && ii == 1 {
 		if fn.Spec.Series.Len() > 1 {
-			index := fn.Spec.Series.Get(1).(env.Word).Index
 			argValues[1] = arg0_
-			ps.Args[1] = index
 			ii = 2 // Skip collecting the second argument from code stream
 		}
 	}
@@ -1507,17 +1518,36 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 			return
 		}
 		// The createcurriedcaller is now created explicitly with partial builtin function
-		index := fn.Spec.Series.Get(i).(env.Word).Index
 		argValues[i] = ps.Res
 		if i == 0 {
 			arg0 = ps.Res
 		}
-		ps.Args[i] = index
 	}
+	if fn.Contract != nil {
+		for i, v := range argValues {
+			argValues[i] = fn.Contract.Normalize(ps, i, v)
+			if ps.FailureFlag || ps.ErrorFlag {
+				ps.Res = argValues[i]
+				return
+			}
+		}
+		if len(argValues) > 0 {
+			arg0 = argValues[0]
+		}
+	}
+	// Install the body's parameter indexes only after argument evaluation.
+	if fn.Argsn > cap(callerArgs) {
+		ps.Args = make([]int, fn.Argsn)
+	} else {
+		savedArgs = append(savedBuf[:0], callerArgs[:min(len(callerArgs), fn.Argsn)]...)
+		// Do not let a nested wider call overwrite the caller's hidden slots.
+		ps.Args = callerArgs[:fn.Argsn:fn.Argsn]
+	}
+	ps.ArgCtx = fnCtx
 	for i := 0; i < fn.Argsn; i++ {
-		// Nested argument calls reuse ps.Args. Bind using this function's
-		// specification, not parameter indexes left behind by another call.
-		fnCtx.SetVar(fn.Spec.Series.Get(i).(env.Word).Index, argValues[i])
+		index := fn.Spec.Series.Get(i).(env.Word).Index
+		ps.Args[i] = index
+		fnCtx.BindParameter(index, argValues[i])
 	}
 	// Only the function body owns this cleanup scope. Nested calls get their own.
 	callerDefers = ps.DeferBlocks
@@ -1582,6 +1612,10 @@ func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.O
 	ps.BlockLine = blockLine
 	ps.ReturnFlag = false
 
+	if fn.Contract != nil {
+		ps.Res = fn.Contract.Normalize(ps, -1, ps.Res)
+	}
+
 	/*         for (var i=0;i<h.length;i+=1) {
 	    var e = this.evalExpr(block,pos,state,depth+1);
 	    pos = e[1];
@@ -1611,6 +1645,7 @@ func newFunctionCallState(fn env.Function, parent *env.ProgramState, ctx *env.Ry
 // field not listed below is reset to its zero value.
 func initFunctionCallState(child *env.ProgramState, fn env.Function, parent *env.ProgramState, ctx *env.RyeCtx) *env.ProgramState {
 	args := child.Args
+	args = args[:cap(args)]
 	if len(args) < 6 {
 		args = make([]int, 6)
 	}
@@ -1655,14 +1690,18 @@ func setupFunctionCall(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, a
 		return nil, callCleanup{}, false
 	}
 	// Explicit-argument calls require exact arity and never consume caller tokens.
-	if !validateFunctionSpec(fn, ps) {
+	if !validateFunctionSpec(&fn, ps) {
 		return nil, callCleanup{}, false
 	}
 	if argCount != fn.Argsn {
 		ps.Res = MakeBuiltinError(ps, fmt.Sprintf("Expected %d arguments, got %d.", fn.Argsn, argCount), "function")
 		return nil, callCleanup{}, false
 	}
-	fnCtx, fromPool := DetermineContext(fn, ps, ctx)
+	if fn.Argsn > maxFunctionArgs {
+		ps.Res = MakeBuiltinError(ps, "Too many function parameters: "+strconv.Itoa(fn.Argsn)+" exceeds maximum of "+strconv.Itoa(maxFunctionArgs)+".", "function")
+		return nil, callCleanup{}, false
+	}
+	fnCtx, fromPool := determineContext(&fn, ps, ctx)
 
 	var psX *env.ProgramState
 	if reuse != nil {
@@ -1679,6 +1718,14 @@ func setupFunctionCall(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, a
 		return nil, callCleanup{}, false
 	}
 
+	if fn.Argsn > len(psX.Args) {
+		psX.Args = make([]int, fn.Argsn)
+	}
+	psX.ArgCtx = fnCtx
+	psX.Args = psX.Args[:fn.Argsn]
+	for i := 0; i < fn.Argsn; i++ {
+		psX.Args[i] = fn.Spec.Series.Get(i).(env.Word).Index
+	}
 	return psX, callCleanup{ps: ps, psX: psX, fnCtx: fnCtx, fromPool: fromPool}, true
 }
 
@@ -1725,14 +1772,17 @@ func finalizeFunctionCall(ps *env.ProgramState, psX *env.ProgramState, tag strin
 // Called from: CallFunctionWithArgs, builtins needing to call 1-arg functions
 // Purpose: Optimized path for 1-argument function calls from builtins
 func CallFunctionArgs1(fn env.Function, ps *env.ProgramState, arg0 env.Object, ctx *env.RyeCtx) {
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, nil, arg0)
+		return
+	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 1, nil)
 	if !ok {
 		return
 	}
 	defer cleanup.run()
 
-	index := fn.Spec.Series.Get(0).(env.Word).Index
-	psX.Ctx.SetVar(index, arg0)
+	psX.Ctx.BindParameter(psX.Args[0], arg0)
 	EvalBlockInj(psX, arg0, true)
 	finalizeFunctionCall(ps, psX, "func. call first arg")
 }
@@ -1741,16 +1791,18 @@ func CallFunctionArgs1(fn env.Function, ps *env.ProgramState, arg0 env.Object, c
 // Called from: CallFunctionWithArgs, builtins needing to call 2-arg functions
 // Purpose: Optimized path for 2-argument function calls from builtins
 func CallFunctionArgs2(fn env.Function, ps *env.ProgramState, arg0 env.Object, arg1 env.Object, ctx *env.RyeCtx) {
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, nil, arg0, arg1)
+		return
+	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 2, nil)
 	if !ok {
 		return
 	}
 	defer cleanup.run()
 
-	index := fn.Spec.Series.Get(0).(env.Word).Index
-	psX.Ctx.SetVar(index, arg0)
-	index = fn.Spec.Series.Get(1).(env.Word).Index
-	psX.Ctx.SetVar(index, arg1)
+	psX.Ctx.BindParameter(psX.Args[0], arg0)
+	psX.Ctx.BindParameter(psX.Args[1], arg1)
 	EvalBlockInj(psX, arg0, true)
 	finalizeFunctionCall(ps, psX, "func. call second arg.")
 }
@@ -1759,20 +1811,20 @@ func CallFunctionArgs2(fn env.Function, ps *env.ProgramState, arg0 env.Object, a
 // Called from: CallFunctionWithArgs, builtins needing to call 4-arg functions
 // Purpose: Optimized path for 4-argument function calls from builtins
 func CallFunctionArgs4(fn env.Function, ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, ctx *env.RyeCtx) {
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, nil, arg0, arg1, arg2, arg3)
+		return
+	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, 4, nil)
 	if !ok {
 		return
 	}
 	defer cleanup.run()
 
-	index := fn.Spec.Series.Get(0).(env.Word).Index
-	psX.Ctx.SetVar(index, arg0)
-	index = fn.Spec.Series.Get(1).(env.Word).Index
-	psX.Ctx.SetVar(index, arg1)
-	index = fn.Spec.Series.Get(2).(env.Word).Index
-	psX.Ctx.SetVar(index, arg2)
-	index = fn.Spec.Series.Get(3).(env.Word).Index
-	psX.Ctx.SetVar(index, arg3)
+	psX.Ctx.BindParameter(psX.Args[0], arg0)
+	psX.Ctx.BindParameter(psX.Args[1], arg1)
+	psX.Ctx.BindParameter(psX.Args[2], arg2)
+	psX.Ctx.BindParameter(psX.Args[3], arg3)
 	EvalBlockInj(psX, arg0, true)
 	finalizeFunctionCall(ps, psX, "func. call fourth arg.")
 }
@@ -1781,6 +1833,10 @@ func CallFunctionArgs4(fn env.Function, ps *env.ProgramState, arg0 env.Object, a
 // Called from: CallFunctionWithArgs, CallCurriedCaller, builtins with variable args
 // Purpose: Generic function caller for any number of arguments provided as a slice
 func CallFunctionArgsN(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, args ...env.Object) {
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, nil, args...)
+		return
+	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, len(args), nil)
 	if !ok {
 		return
@@ -1788,8 +1844,7 @@ func CallFunctionArgsN(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, a
 	defer cleanup.run()
 
 	for i := 0; i < fn.Argsn; i++ {
-		index := fn.Spec.Series.Get(i).(env.Word).Index
-		psX.Ctx.SetVar(index, args[i])
+		psX.Ctx.BindParameter(psX.Args[i], args[i])
 	}
 	if len(args) > 0 {
 		EvalBlockInj(psX, args[0], true)
@@ -1812,6 +1867,10 @@ func (lc *LoopCaller) Call(fn env.Function, ps *env.ProgramState, ctx *env.RyeCt
 	if lc.psX == nil {
 		lc.psX = &env.ProgramState{}
 	}
+	if fn.Contract != nil {
+		callContractArgs(fn, ps, ctx, lc.psX, args...)
+		return
+	}
 	psX, cleanup, ok := setupFunctionCall(fn, ps, ctx, len(args), lc.psX)
 	if !ok {
 		return
@@ -1819,8 +1878,7 @@ func (lc *LoopCaller) Call(fn env.Function, ps *env.ProgramState, ctx *env.RyeCt
 	defer cleanup.run()
 
 	for i := 0; i < fn.Argsn; i++ {
-		index := fn.Spec.Series.Get(i).(env.Word).Index
-		psX.Ctx.SetVar(index, args[i])
+		psX.Ctx.BindParameter(psX.Args[i], args[i])
 	}
 	if len(args) > 0 {
 		EvalBlockInj(psX, args[0], true)
@@ -1836,6 +1894,10 @@ func (lc *LoopCaller) Call(fn env.Function, ps *env.ProgramState, ctx *env.RyeCt
 // Returns: The context and an ownership flag. An owned context must be released
 // exactly once through returnContextToPool, which checks whether it escaped.
 func DetermineContext(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx) (*env.RyeCtx, bool) {
+	return determineContext(&fn, ps, ctx)
+}
+
+func determineContext(fn *env.Function, ps *env.ProgramState, ctx *env.RyeCtx) (*env.RyeCtx, bool) {
 	parent := ps.Ctx
 	if fn.Pure {
 		parent = ps.PCtx
@@ -2012,6 +2074,12 @@ func missingCallArgument(ps *env.ProgramState, position int, fn *env.Function) b
 	if !ps.Ser.AtLast() {
 		return false
 	}
+	return reportMissingCallArgument(ps, position, fn)
+}
+
+// Keep error formatting off the successful argument-collection path so the
+// bounds check in missingCallArgument can inline at each call site.
+func reportMissingCallArgument(ps *env.ProgramState, position int, fn *env.Function) bool {
 	message := "missing argument " + strconv.Itoa(position)
 	if fn != nil {
 		message = "function is " + message

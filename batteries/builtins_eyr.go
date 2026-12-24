@@ -120,6 +120,10 @@ func Eyr_CallFunction(fn env.Function, es *env.ProgramState, leftVal env.Object,
 	if evaldo.TryHandleFailure(es) {
 		return es
 	}
+	if fn.Contract != nil {
+		es.Res = evaldo.MakeBuiltinError(es, "Validated functions require the Rye evaluator.", `fn\v`)
+		return es
+	}
 	fnCtx, fromPool := evaldo.DetermineContext(fn, es, session)
 	defer evaldo.ReturnContextToPool(fnCtx, fromPool)
 
@@ -133,7 +137,7 @@ func Eyr_CallFunction(fn env.Function, es *env.ProgramState, leftVal env.Object,
 		if arg0 == nil {
 			arg0 = stackElem
 		}
-		fnCtx.Set(fn.Spec.Series.Get(i).(env.Word).Index, stackElem)
+		fnCtx.BindParameter(fn.Spec.Series.Get(i).(env.Word).Index, stackElem)
 	}
 
 	tempCtx := es.Ctx

@@ -1825,16 +1825,23 @@ func (i Void) Dump(e Idxs) string {
 // FUNCTION
 //
 
+// FunctionContract normalizes positional arguments (index >= 0) or the result
+// (index -1). Validation failures set FailureFlag and return the error value.
+type FunctionContract interface {
+	Normalize(*ProgramState, int, Object) Object
+}
+
 type Function struct {
-	Argsn   int
-	Spec    Block
-	Body    Block
-	Ctx     *RyeCtx // Definition context for lexical functions; nil for dynamic functions
-	Pure    bool
-	Doc     string
-	InCtx   bool
-	Dynamic bool // Explicit caller-parent scoping (fn\dyn)
-	Lexical bool // Captured scope must not be rebound by context-path calls
+	Contract FunctionContract
+	Argsn    int
+	Spec     Block
+	Body     Block
+	Ctx      *RyeCtx // Definition context for lexical functions; nil for dynamic functions
+	Pure     bool
+	Doc      string
+	InCtx    bool
+	Dynamic  bool // Explicit caller-parent scoping (fn\dyn)
+	Lexical  bool // Captured scope must not be rebound by context-path calls
 }
 
 func NewFunction(spec Block, body Block, pure bool) *Function {
@@ -3097,7 +3104,9 @@ func (o List) MakeNew(data []Object) Object {
 	for i, obj := range data {
 		data2[i] = obj // Implicit conversion to interface{}
 	}
-	return *NewList(data2)
+	l := NewList(data2)
+	l.Kind = o.Kind
+	return *l
 }
 
 // DeepCopy creates a deep copy of the List
