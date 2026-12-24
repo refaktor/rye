@@ -18,6 +18,7 @@ Rye is a high-level, dynamic programming language inspired by Rebol, Factor, Lin
 
 Key characteristics:
 
+
 - **Homoiconic**: Code is data, data is code
 - **Function-oriented**: No keywords, everything is a function call
 - **Expression-based**: Everything returns a value
