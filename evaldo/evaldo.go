@@ -1376,6 +1376,10 @@ func CallFunctionWithArgs(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx
 	}
 }
 
+// maxFunctionArgs caps the number of parameters a function may declare. This bounds
+// argument-slot allocations derived from function specs during calls.
+const maxFunctionArgs = 1 << 16
+
 // envPool is a sync.Pool for reusing RyeCtx objects during function calls to reduce allocations
 var envPool = sync.Pool{
 	New: func() interface{} {
@@ -1387,6 +1391,10 @@ var envPool = sync.Pool{
 func validateFunctionSpec(fn *env.Function, ps *env.ProgramState) bool {
 	if fn.Argsn < 0 || fn.Argsn > fn.Spec.Series.Len() {
 		ps.Res = MakeBuiltinError(ps, "Invalid function parameter count.", "function")
+		return false
+	}
+	if fn.Argsn > maxFunctionArgs {
+		ps.Res = MakeBuiltinError(ps, "Too many function parameters: "+strconv.Itoa(fn.Argsn)+" exceeds maximum of "+strconv.Itoa(maxFunctionArgs)+".", "function")
 		return false
 	}
 	for i := 0; i < fn.Argsn; i++ {
@@ -1403,6 +1411,10 @@ func validateFunctionSpec(fn *env.Function, ps *env.ProgramState) bool {
 // Purpose: Main function caller in evaluator - collects args from code, sets up context, executes function body
 func CallFunction_CollectArgs(fn env.Function, ps *env.ProgramState, arg0_ env.Object, toLeft bool, ctx *env.RyeCtx, pipeSecond bool, firstVal env.Object, opword bool, dotword bool) {
 	if !validateFunctionSpec(&fn, ps) {
+		return
+	}
+	if fn.Argsn > maxFunctionArgs {
+		ps.Res = MakeBuiltinError(ps, "Too many function parameters: "+strconv.Itoa(fn.Argsn)+" exceeds maximum of "+strconv.Itoa(maxFunctionArgs)+".", "function")
 		return
 	}
 	// Track call depth for top-level vs function detection
@@ -1683,6 +1695,10 @@ func setupFunctionCall(fn env.Function, ps *env.ProgramState, ctx *env.RyeCtx, a
 	}
 	if argCount != fn.Argsn {
 		ps.Res = MakeBuiltinError(ps, fmt.Sprintf("Expected %d arguments, got %d.", fn.Argsn, argCount), "function")
+		return nil, callCleanup{}, false
+	}
+	if fn.Argsn > maxFunctionArgs {
+		ps.Res = MakeBuiltinError(ps, "Too many function parameters: "+strconv.Itoa(fn.Argsn)+" exceeds maximum of "+strconv.Itoa(maxFunctionArgs)+".", "function")
 		return nil, callCleanup{}, false
 	}
 	fnCtx, fromPool := determineContext(&fn, ps, ctx)
