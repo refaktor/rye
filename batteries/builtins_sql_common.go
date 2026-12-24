@@ -1,6 +1,3 @@
-//go:build !no_sql
-// +build !no_sql
-
 package batteries
 
 import (

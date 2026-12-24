@@ -1,4 +1,5 @@
-//go:build !no_os && !b_wasm
+//go:build !no_os && !b_wasm && !no_tmux
+// +build !no_os,!b_wasm,!no_tmux
 
 package batteries
 

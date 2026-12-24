@@ -1,5 +1,5 @@
-//go:build not_sxml
-// +build not_sxml
+//go:build no_sxml
+// +build no_sxml
 
 package batteries
 
@@ -65,4 +65,5 @@ func load_saxml_Dict(es *env.ProgramState, block env.Block) (env.Dict, *env.Erro
 		}
 		return rmap, nil
 	*/
+	return env.Dict{}, nil
 }

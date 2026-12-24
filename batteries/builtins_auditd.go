@@ -1,4 +1,5 @@
-//go:build !b_wasm
+//go:build !b_wasm && !no_auditd
+// +build !b_wasm,!no_auditd
 
 package batteries
 
