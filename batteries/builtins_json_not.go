@@ -10,10 +10,6 @@ import (
 	"github.com/refaktor/rye/env"
 )
 
-func _emptyRM() env.Dict {
-	return env.Dict{}
-}
-
 func resultToJS(res env.Object) any {
 	switch v := res.(type) {
 	case env.String:

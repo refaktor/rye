@@ -1,11 +1,9 @@
 //go:build no_table
 // +build no_table
 
-package batteries
+package evaldo
 
-import (
-	"github.com/refaktor/rye/env"
-)
+import "github.com/refaktor/rye/env"
 
 // Builtins_table is empty when the no_table build tag is active.
 // This removes the excelize (xlsx) dependency.

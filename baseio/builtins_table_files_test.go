@@ -1,3 +1,6 @@
+//go:build !no_table && !no_excelize
+// +build !no_table,!no_excelize
+
 package baseio
 
 import (
