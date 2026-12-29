@@ -21,7 +21,7 @@ var builtins_table_files_excelize = map[string]*env.Builtin{
 	//   f:: mktemp ++ "/test.xlsx"
 	//   spr1:: table { "a" "b" "c" } { 1 1.1 "a" 2 2.2 "b" 3 3.3 "c" }
 	//   f .Save\xlsx spr1
-	//   spr2:: Load\xlsx f |autotype 1.0
+	//   spr2:: Load\xlsx f |autotype
 	//   spr1 = spr2
 	//  } true
 	// Args:
@@ -117,7 +117,7 @@ var builtins_table_files_excelize = map[string]*env.Builtin{
 	//   f:: mktemp ++ "/test.xlsx"
 	//   spr1:: table { "a" "b" "c" } { 1 1.1 "a" 2 2.2 "b" 3 3.3 "c" }
 	//   f .Save\xlsx spr1
-	//   spr2:: Load\xlsx f |autotype 1.0
+	//   spr2:: Load\xlsx f |autotype
 	//   spr1 = spr2
 	//  } true
 	// Args:
