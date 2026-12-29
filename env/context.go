@@ -1058,6 +1058,8 @@ func NewLocationNode(filename string, line, column int, sourceLine string) *Loca
 // It is intentionally separate from user context words such as `scenario` or
 // `intents`: binding a word in a script must not change how effects run.
 type EffectMode struct {
+	BlockDepth int // nesting inside a declared effect's provider, validator, or body
+
 	DryRun  bool      // skip output effects and log what would run
 	Ask     bool      // prompt for input-effect values after the provider runs
 	Confirm bool      // prompt before each output effect
