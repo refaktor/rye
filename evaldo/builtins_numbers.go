@@ -2,6 +2,7 @@ package evaldo
 
 import (
 	"crypto/rand"
+	"fmt"
 	"math"
 	"math/big"
 	"time"
@@ -26,7 +27,115 @@ func truncatedDivision(ps *env.ProgramState, dividend, divisor float64) env.Obje
 	return *env.NewInteger(int64(quotient))
 }
 
+type conversionUnit struct {
+	family string
+	scale  float64
+}
+
+var conversionUnits = map[string]conversionUnit{
+	"b": {"data", 1}, "kb": {"data", 1e3}, "mb": {"data", 1e6},
+	"gb": {"data", 1e9}, "tb": {"data", 1e12},
+	"kib": {"data", 1 << 10}, "mib": {"data", 1 << 20},
+	"gib": {"data", 1 << 30}, "tib": {"data", 1 << 40},
+	"mm": {"length", 1e-3}, "cm": {"length", 1e-2},
+	"m": {"length", 1}, "km": {"length", 1e3},
+	"ms": {"time", 1e-3}, "sec": {"time", 1}, "min": {"time", 60},
+	"hr": {"time", 3600}, "day": {"time", 86400}, "week": {"time", 604800},
+	"unit": {"scale", 1}, "kilo": {"scale", 1e3}, "mega": {"scale", 1e6},
+	"giga": {"scale", 1e9}, "tera": {"scale", 1e12}, "milli": {"scale", 1e-3},
+	"micro": {"scale", 1e-6}, "nano": {"scale", 1e-9}, "pico": {"scale", 1e-12},
+}
+
+var conversionUnitLabels = map[string]string{
+	"b": "B", "kb": "kB", "mb": "MB", "gb": "GB", "tb": "TB",
+	"kib": "KiB", "mib": "MiB", "gib": "GiB", "tib": "TiB",
+	"sec": "s", "hr": "h",
+}
+
+func convertUnit(format bool) func(*env.ProgramState, env.Object, env.Object, env.Object, env.Object, env.Object) env.Object {
+	name := "convert\\unit"
+	if format {
+		name += "\\format"
+	}
+	return func(ps *env.ProgramState, arg0, arg1, arg2, _, _ env.Object) env.Object {
+		var value float64
+		switch n := arg0.(type) {
+		case env.Integer:
+			value = float64(n.Value)
+		case env.Decimal:
+			value = n.Value
+		default:
+			return MakeArgError(ps, 1, []env.Type{env.IntegerType, env.DecimalType}, name)
+		}
+		from, ok := arg1.(env.Word)
+		if !ok {
+			return MakeArgError(ps, 2, []env.Type{env.WordType}, name)
+		}
+		to, ok := arg2.(env.Word)
+		if !ok {
+			return MakeArgError(ps, 3, []env.Type{env.WordType}, name)
+		}
+		fromName, toName := ps.Idx.GetWord(from.Index), ps.Idx.GetWord(to.Index)
+		src, ok := conversionUnits[fromName]
+		if !ok {
+			return MakeBuiltinError(ps, "Unknown source unit: "+fromName, name)
+		}
+		dst, ok := conversionUnits[toName]
+		if !ok {
+			return MakeBuiltinError(ps, "Unknown destination unit: "+toName, name)
+		}
+		if src.family != dst.family {
+			return MakeBuiltinError(ps, "Cannot convert between "+fromName+" and "+toName+".", name)
+		}
+		value *= src.scale / dst.scale
+		if !format {
+			return *env.NewDecimal(value)
+		}
+		label, ok := conversionUnitLabels[toName]
+		if !ok {
+			label = toName
+		}
+		return *env.NewString(fmt.Sprintf("%.2f %s", value, label))
+	}
+}
+
 var builtins_numbers = map[string]*env.Builtin{
+	// Tests:
+	// equal { 100000 .convert\unit 'b 'kb } 100.0
+	// equal { 1536 .convert\unit 'b 'kib } 1.5
+	// equal { 2500 .convert\unit 'm 'km } 2.5
+	// equal { 90 .convert\unit 'min 'hr } 1.5
+	// equal { 100000 .convert\unit 'unit 'kilo } 100.0
+	// Args:
+	// * value: Integer or decimal amount.
+	// * from: Source unit word.
+	// * to: Destination unit word in the same family.
+	// Returns:
+	// * the converted amount as a decimal.
+	"convert\\unit": {
+		Effect: env.EffNone,
+		Argsn:  3,
+		Pure:   true,
+		Doc:    "Converts between data (b, kb, mb, gb, tb, kib, mib, gib, tib), length (mm, cm, m, km), time (ms, sec, min, hr, day, week), or generic metric scales (unit, kilo, mega, giga, tera, milli, micro, nano, pico). Returns a decimal. Data units are bytes; kb is 1000 bytes and kib is 1024 bytes.",
+		Fn:     convertUnit(false),
+	},
+
+	// Tests:
+	// equal { 100000 .convert\unit\format 'b 'kb } "100.00 kB"
+	// equal { 90 .convert\unit\format 'min 'hr } "1.50 h"
+	// Args:
+	// * value: Integer or decimal amount.
+	// * from: Source unit word.
+	// * to: Destination unit word in the same family.
+	// Returns:
+	// * the converted value formatted to two decimal places followed by the destination unit label.
+	"convert\\unit\\format": {
+		Effect: env.EffNone,
+		Argsn:  3,
+		Pure:   true,
+		Doc:    "Converts units like convert\\unit and returns a string with two decimal places and the destination unit label.",
+		Fn:     convertUnit(true),
+	},
 
 	// ##### Numbers ##### "Integer arithmetic, sign checks, random numbers, and numeric predicates."
 

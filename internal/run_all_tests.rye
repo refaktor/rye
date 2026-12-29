@@ -72,7 +72,7 @@ for test-folders { ::current-folder
 	print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 	
 	; Run the test using shell cd && rye to ensure correct working directory
-	shell-cmd:: join { "sh -c 'cd " current-folder " && rye main.rye 2>&1'" }
+	shell-cmd:: join { "sh -c 'cd " current-folder " && rye main.rye 2>&1; ec=$?; if [ $ec -ne 0 ]; then echo \"SUITE FAILED: exit status $ec\"; fi; exit 0'" }
 	output:: capture-stdout { pipes/exec shell-cmd |pipes/out }
 	
 	; Count OK and FAILED in output

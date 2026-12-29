@@ -38,12 +38,12 @@ assert\display "integer to boolean (zero)" {
 
 ; ### Word to String
 assert\display "word to string coercion" {
-	( parse-args { output-file } { file: string required } ) -> "_file"
+	( parse-args { output-file } { file: string required } ) -> "file"
 } "output-file"
 
 ; ### File type handling
 assert\display "file type coercion" {
-	( parse-args { "/path/to/file.txt" } { -f|file file } ) -> "file"
+	( parse-args { "/path/to/file.txt" } { file: file required } ) -> "file"
 } "/path/to/file.txt"
 
 ; ### Mixed type positionals

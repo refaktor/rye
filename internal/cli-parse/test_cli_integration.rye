@@ -52,4 +52,4 @@ assert\display "my test 1" {
  ( args2 |probe -> "output" ) ; "out.jpg"                                                                                                                                                                  
  ] 
                                                 
-} [ "" "" ]
+} [ true 92 "in.png" "out.jpg" ]

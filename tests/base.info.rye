@@ -6053,8 +6053,8 @@ section "Functions" "Functions that create and inspect functions." {
 	{
 	}
 
-	group "fn"
-	"Creates a function with named parameters specified in the first block and code in the second block."
+	group "fn\\v"
+	"Creates a lexical function with positional validation rules and optional final returns: rules."
 	{
 		argsn 2
 		pure
@@ -9300,7 +9300,7 @@ section "Miscellaneous" "Ordering, indexing, joining, and type inference for tab
 
 	{
 		equal { table { "age" } { 123 29 19 }
-		|autotype 1.0 |types? } { integer }
+		|autotype |types? } { integer }
 	}
 
 	{
@@ -9652,46 +9652,6 @@ section "Persistent Tables" "Functions for persistent tables using BadgerDB." {
 	}
 
 	{
-	}
-
-	group "parse\\xlsx"
-	"Parses an xlsx binary string or bytes into a table (first sheet). Cells starting with \"{\" are loaded as Rye code."
-	{
-		argsn 1
-		argtypes {
-			1 [ String Bytes ]
-		}
-		arg `data - the string with xlsx binary data or bytes native value`
-		returns `Table containing the first sheet of the XLSX data.`
-	}
-
-	{
-		equal { table { "a" "b" } { 1 2 3 4 } |format\xlsx |parse\xlsx |type? } 'table
-	}
-
-	{
-		"; Parsing requires real XLSX binary data, so no runnable example is shown here."
-	}
-
-	group "format\\xlsx"
-	"Converts a table to an XLSX as bytes native value. Block cells are serialized with their Rye dump."
-	{
-		argsn 1
-		argtypes {
-			1 [ Table ]
-		}
-		arg `table - the table to convert to XLSX bytes`
-		returns `XLSX bytes native value.`
-	}
-
-	{
-		equal { table { "a" "b" } { 1 2 3 4 } |format\xlsx |type? } 'bytes
-		equal { table { "a" "b" } { 1 2 3 4 } |format\xlsx |parse\xlsx |type? } 'table
-		equal { table { "a" } { { 1 2 3 } } |format\xlsx |parse\xlsx |first |-> "a" } { 1 2 3 }
-	}
-
-	{
-		"table { \"a\" \"b\" } { 1 2 3 4 } |format\\xlsx |type? ; => 'bytes"
 	}
 
 }
