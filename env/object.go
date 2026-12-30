@@ -452,8 +452,31 @@ func (i Decimal) Inspect(e Idxs) string {
 	return "[Decimal: " + i.Print(e) + "]"
 }
 
+// FormatDecimal renders a decimal with up to six fractional digits, trimmed
+// trailing zeroes, and at least one decimal digit so 3.0 prints as 3.0 not 3 to
+// distinguish it from integer value
+func FormatDecimal(value float64) string {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return strconv.FormatFloat(value, 'g', -1, 64)
+	}
+	if value == 0 {
+		return "0.0"
+	}
+	s := strconv.FormatFloat(value, 'f', 6, 64)
+	if strings.Contains(s, ".") {
+		s = strings.TrimRight(s, "0")
+		if strings.HasSuffix(s, ".") {
+			s += "0"
+		}
+	}
+	if s == "0.0" || s == "-0.0" {
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	}
+	return s
+}
+
 func (i Decimal) Print(e Idxs) string {
-	return strconv.FormatFloat(i.Value, 'f', 6, 64)
+	return FormatDecimal(i.Value)
 }
 
 func (i Decimal) Trace(msg string) {

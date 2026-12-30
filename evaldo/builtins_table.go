@@ -147,16 +147,17 @@ var Builtins_table = map[string]*env.Builtin{
 		},
 	},
 	// Tests:
-	//  equal { range 1 3 |table\by { 'plus10 + 10 , 'plus100 + 100 } |column? "plus10" } { 11 12 13 }
-	//  equal { range 1 3 |table\by { 'plus10 + 10 , 'plus100 + 100 } |column? "plus100" } { 101 102 103 }
-	//  equal { list { 1 2 } |table\by { 'a * 2 , 'b + 5 } |header? } list { "a" "b" }
+	//  equal { range 1 3 |table\by { plus10: + 10 , plus100: + 100 } |column? "plus10" } { 11 12 13 }
+	//  equal { range 1 3 |table\by { plus10: + 10 , plus100: + 100 } |column? "plus100" } { 101 102 103 }
+	//  equal { list { 1 2 } |table\by { a: * 2 , b: + 5 } |header? } list { "a" "b" }
+	//  equal { range 1 3 |table\by { plus10: + 10 plus100: + 100 } |column? "plus100" } { 101 102 103 }
 	// Args:
 	//  * collection - collection of values (block, list, ...) to build rows from
-	//  * columns - block of alternating column names and comma-separated expressions; each expression is evaluated with the item injected
+	//  * columns - block of column names (setwords) followed by expressions; each expression is evaluated with the item injected
 	// Returns:
 	//  * new Table with one column per name and one row per collection item
 	// Example:
-	//  files |table\by { 'ext .Ext? , 'bytes .os/file-size }
+	//  files |table\by { ext: .Ext? , bytes: .os/file-size }
 	"table\\by": {
 		Effect: env.EffIO,
 		Argsn:  2,
@@ -178,20 +179,19 @@ var Builtins_table = map[string]*env.Builtin{
 				switch k := key.(type) {
 				case env.String:
 					return k.Value, nil
-				case env.Tagword:
-					return ps.Idx.GetWord(k.Index), nil
 				case env.Word:
 					return ps.Idx.GetWord(k.Index), nil
 				case env.Setword:
 					return ps.Idx.GetWord(k.Index), nil
 				default:
-					return "", MakeBuiltinError(ps, fmt.Sprintf("invalid column name %s; column names must be strings, tagwords, words, or setwords", key.Inspect(*ps.Idx)), "table\\by")
+					return "", MakeBuiltinError(ps, fmt.Sprintf("invalid column name %s; column names must be setwords, words, or strings", key.Inspect(*ps.Idx)), "table\\by")
 				}
 			}
 
 			resolveBuiltinsInBlock(ps, &spec)
 
-			// Column names are the first token of the block and the first token after each top-level comma.
+			// Column names are the first token of each column; columns start at top-level
+			// setwords or after a top-level comma.
 			cols := make([]string, 0)
 			for i := 0; i < spec.Series.Len(); {
 				keyStr, keyErr := parseKey(spec.Series.Get(i))
@@ -203,6 +203,9 @@ var Builtins_table = map[string]*env.Builtin{
 				for i < spec.Series.Len() {
 					if _, isComma := spec.Series.Get(i).(env.Comma); isComma {
 						i++
+						break
+					}
+					if _, isSetword := spec.Series.Get(i).(env.Setword); isSetword {
 						break
 					}
 					i++
@@ -220,7 +223,6 @@ var Builtins_table = map[string]*env.Builtin{
 				ps.Ser.Reset()
 				row := make([]any, len(cols))
 				colIdx := 0
-				injnow := true
 				for ps.Ser.Pos() < ps.Ser.Len() {
 					key := ps.Ser.Pop()
 					keyStr, keyErr := parseKey(key)
@@ -233,7 +235,7 @@ var Builtins_table = map[string]*env.Builtin{
 					if cols[colIdx] != keyStr {
 						return MakeBuiltinError(ps, fmt.Sprintf("column name %q does not match expected %q", keyStr, cols[colIdx]), "table\\by")
 					}
-					injnow = EvalExpressionInj(ps, item, injnow)
+					injnow := EvalExpressionInj(ps, item, true)
 					if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
 						return ps.Res
 					}
@@ -754,12 +756,12 @@ var Builtins_table = map[string]*env.Builtin{
 		},
 	},
 	// Returns a spreadhsheet of rows where the given column is between the given
-	// values, non-inclusive.
+	// values, inclusive.
 	// Example: filtering for folks in their 20s
 	//  sheet: table { "name" "age" } { "Enno" 30 "Enya" 25 "Enid" 40 "Bob" 19 "Bill" 45 "Benn" 29 }
 	//  sheet .where-between 'age 19 30
 	// Tests:
-	//  equal { table { 'a } { 1 2 3 2 } |where-between 'a 1 3 |length? } 2
+	//  equal { table { 'a } { 1 2 3 2 } |where-between 'a 1 3 |length? } 4
 	// Args:
 	// * sheet
 	// * column
@@ -767,11 +769,11 @@ var Builtins_table = map[string]*env.Builtin{
 	// * upper-limit
 	// Tags: #filter #table
 	// Returns:
-	// * new Table containing rows whose column is between the limits (exclusive).
+	// * new Table containing rows whose column is between the limits (inclusive).
 	"where-between": {
 		Effect: env.EffNone,
 		Argsn:  4,
-		Doc:    "Returns table of rows where specific colum is between given values.",
+		Doc:    "Returns table of rows where specific colum is between given values (inclusive).",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) (res env.Object) {
 			var spr *env.Table
 			switch sheet := arg0.(type) {
@@ -784,9 +786,9 @@ var Builtins_table = map[string]*env.Builtin{
 			}
 			switch col := arg1.(type) {
 			case env.Word:
-				return WhereBetween(ps, spr, ps.Idx.GetWord(col.Index), arg2, arg3, false)
+				return WhereBetween(ps, spr, ps.Idx.GetWord(col.Index), arg2, arg3, true)
 			case env.String:
-				return WhereBetween(ps, spr, col.Value, arg2, arg3, false)
+				return WhereBetween(ps, spr, col.Value, arg2, arg3, true)
 			default:
 				return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType}, "where-between")
 			}
@@ -794,9 +796,9 @@ var Builtins_table = map[string]*env.Builtin{
 	},
 
 	// Returns a spreadhsheet of rows where the given column is between the given
-	// values, inclusive.
+	// values, exclusive.
 	// Tests:
-	//  equal { table { 'a } { 1 2 3 2 5 } |where-between\inclusive 'a 2 3 |length? } 3
+	//  equal { table { 'a } { 1 2 3 2 5 } |where-between\exclusive 'a 1 4 |length? } 3
 	// Args:
 	// * sheet
 	// * column
@@ -804,11 +806,11 @@ var Builtins_table = map[string]*env.Builtin{
 	// * upper-limit
 	// Tags: #filter #table
 	// Returns:
-	// * new Table containing rows whose column is within the inclusive limits.
-	"where-between\\inclusive": {
+	// * new Table containing rows whose column is within the exclusive limits.
+	"where-between\\exclusive": {
 		Effect: env.EffNone,
 		Argsn:  4,
-		Doc:    "Returns table of rows where specific colum is between given values (inclusive).",
+		Doc:    "Returns table of rows where specific colum is between given values (exclusive).",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) (res env.Object) {
 			var spr *env.Table
 			switch sheet := arg0.(type) {
@@ -817,15 +819,15 @@ var Builtins_table = map[string]*env.Builtin{
 			case *env.Table:
 				spr = sheet
 			default:
-				return MakeArgError(ps, 1, []env.Type{env.TableType}, "where-between\\inclusive")
+				return MakeArgError(ps, 1, []env.Type{env.TableType}, "where-between\\exclusive")
 			}
 			switch col := arg1.(type) {
 			case env.Word:
-				return WhereBetween(ps, spr, ps.Idx.GetWord(col.Index), arg2, arg3, true)
+				return WhereBetween(ps, spr, ps.Idx.GetWord(col.Index), arg2, arg3, false)
 			case env.String:
-				return WhereBetween(ps, spr, col.Value, arg2, arg3, true)
+				return WhereBetween(ps, spr, col.Value, arg2, arg3, false)
 			default:
-				return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType}, "where-between\\inclusive")
+				return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType}, "where-between\\exclusive")
 			}
 		},
 	},
