@@ -56,9 +56,13 @@ func evalEffectBlock(ps *env.ProgramState, block env.Block) {
 	callDepth := ps.CallDepth
 	ps.Ser = block.Series
 	ps.CallDepth++
+	ps.EffectMode.BlockDepth++
+	defer func() {
+		ps.EffectMode.BlockDepth--
+		ps.CallDepth = callDepth
+		ps.Ser = ser
+	}()
 	EvalBlockInj(ps, nil, false)
-	ps.CallDepth = callDepth
-	ps.Ser = ser
 }
 
 func readEffectLine(ps *env.ProgramState) (string, bool) {
@@ -88,6 +92,8 @@ func effectName(ps *env.ProgramState, obj env.Object, argn int, builtinName stri
 // validation errors: callers decide whether to re-prompt (ask mode) or return
 // the failure to Rye (normal mode).
 func validateEffectValue(ps *env.ProgramState, value env.Object, spec env.Block) env.Object {
+	ps.EffectMode.BlockDepth++
+	defer func() { ps.EffectMode.BlockDepth-- }()
 	return BatteryValidateHook(ps, value, spec)
 }
 
@@ -129,6 +135,7 @@ func runOutputEffect(ps *env.ProgramState, name string, payload env.Object, effe
 }
 
 func runOutputEffectText(ps *env.ProgramState, name string, payload env.Object, payloadText string, effect env.Block, returnPayload bool) env.Object {
+	checkNestedEffectRecording(ps, name)
 	// Replay always skips real effects. The recorded stand-in (or payload) is
 	// returned so downstream computation stays deterministic.
 	if tape := ps.EffectMode.Replay; tape != nil {
@@ -182,7 +189,9 @@ func runOutputEffectText(ps *env.ProgramState, name string, payload env.Object, 
 		effectAuditf(ps, "exec %s %s ok", name, payloadText)
 	}
 
-	if ps.EffectMode.Record != nil {
+	if failed {
+		ps.EffectMode.Record.Invalidate(fmt.Errorf("cannot replay output effect %q with a failure, error, or return", name))
+	} else if ps.EffectMode.Record != nil {
 		result := ps.Res
 		if returnPayload {
 			result = payload
@@ -197,6 +206,12 @@ func runOutputEffectText(ps *env.ProgramState, name string, payload env.Object, 
 		return payload
 	}
 	return ps.Res
+}
+
+func checkNestedEffectRecording(ps *env.ProgramState, name string) {
+	if ps.EffectMode.BlockDepth > 0 && ps.EffectMode.Record != nil {
+		ps.EffectMode.Record.Invalidate(fmt.Errorf("cannot record nested effect %q: replay skips effect bodies and providers", name))
+	}
 }
 
 func isYes(s string) bool {
@@ -238,6 +253,7 @@ var builtins_effects = map[string]*env.Builtin{
 				return MakeArgError(ps, 3, []env.Type{env.BlockType}, "input-effect")
 			}
 
+			checkNestedEffectRecording(ps, intentName)
 			var value env.Object
 			fromTape := false
 
@@ -266,6 +282,7 @@ var builtins_effects = map[string]*env.Builtin{
 			if value == nil {
 				evalEffectBlock(ps, provider)
 				if ps.ErrorFlag || ps.ReturnFlag || ps.FailureFlag {
+					ps.EffectMode.Record.Invalidate(fmt.Errorf("cannot replay input provider %q with a failure, error, or return", intentName))
 					return ps.Res
 				}
 				value = ps.Res
@@ -280,7 +297,9 @@ var builtins_effects = map[string]*env.Builtin{
 				validated = validateEffectValue(ps, value, spec)
 			}
 
-			if !ps.ErrorFlag && !ps.FailureFlag && ps.EffectMode.Record != nil && !fromTape {
+			if ps.ErrorFlag || ps.FailureFlag || ps.ReturnFlag {
+				ps.EffectMode.Record.Invalidate(fmt.Errorf("cannot replay unsuccessful validation for input effect %q", intentName))
+			} else if ps.EffectMode.Record != nil && !fromTape {
 				ps.EffectMode.Record.Add(env.EffectEntry{Kind: "input", Name: intentName, Value: validated})
 			}
 			return validated

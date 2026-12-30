@@ -3,45 +3,45 @@ print "## Help Generation Tests"
 
 ; ### Basic help generation
 assert\display "basic help generation" {
-	help: generate-help {
+	help1: generate-help {
 		-v|verbose flag doc "Enable verbose output"
 		-o|output string doc "Output file"
 	}
 	all {
-		help .contains? "verbose"
-		help .contains? "Enable verbose output"
-		help .contains? "-v"
-		help .contains? "--output"
+		contains help1 "verbose"
+		contains help1 "Enable verbose output"
+		contains help1 "-v"
+		contains help1 "--output"
 	}
 } true
 
 ; ### Help with defaults
 assert\display "help shows defaults" {
-	help: generate-help {
+	help2: generate-help {
 		-p|port integer optional 8080 doc "Server port"
 		-h|host string optional "localhost" doc "Server host"
 	}
 	all {
-		help .contains? "(default: 8080)"
-		help .contains? "(default: \"localhost\")"
+		contains help2 "(default: 8080)"
+		contains help2 "(default: \"localhost\")"
 	}
 } true
 
 ; ### Help with required flags
 assert\display "help shows required" {
-	help: generate-help {
+	help3: generate-help {
 		-o|output string required doc "Output file"
 		-v|verbose flag doc "Verbose mode"
 	}
 	all {
-		help .contains? "(required)"
-		help .contains? "Output file (required)"
+		contains help3 "(required)"
+		contains help3 "Output file (required)"
 	}
 } true
 
 ; ### Subcommand help  
 assert\display "subcommand help generation" {
-	help: generate-help {
+	help4: generate-help {
 		program "MyTool"
 		description "A sample CLI tool"
 		subcommand {
@@ -56,18 +56,18 @@ assert\display "subcommand help generation" {
 		}
 	}
 	all {
-		help .contains? "MyTool"
-		help .contains? "A sample CLI tool"
-		help .contains? "Commands:"
-		help .contains? "init"
-		help .contains? "Initialize a new project"
-		help .contains? "build"
+		contains help4 "MyTool"
+		contains help4 "A sample CLI tool"
+		contains help4 "Commands:"
+		contains help4 "init"
+		contains help4 "Initialize a new project"
+		contains help4 "build"
 	}
 } true
 
 ; ### Specific subcommand help
 assert\display "specific subcommand help" {
-	spec: {
+	spec1: {
 		program "git"
 		subcommand {
 			'commit {
@@ -77,18 +77,18 @@ assert\display "specific subcommand help" {
 			}
 		}
 	}
-	help: generate-help\command spec "commit"
+	help5: generate-help\command spec1 "commit"
 	all {
-		help .contains? "git commit"
-		help .contains? "-m, --message"
-		help .contains? "(required)"
-		help .contains? "--all"
+		contains help5 "git commit"
+		contains help5 "-m, --message"
+		contains help5 "(required)"
+		contains help5 "--all"
 	}
 } true
 
 ; ### Complex nested help
 assert\display "nested subcommand help" {
-	spec: {
+	spec2: {
 		program "kubectl"  
 		subcommand {
 			'config {
@@ -102,31 +102,31 @@ assert\display "nested subcommand help" {
 			}
 		}
 	}
-	help: generate-help\command spec "config"
+	help6: generate-help\command spec2 "config"
 	all {
-		help .contains? "kubectl config"
-		help .contains? "set-context"
-		help .contains? "Set context"
+		contains help6 "kubectl config"
+		contains help6 "set-context"
+		contains help6 "Set context"
 	}
 } true
 
 ; ### Positional args in help
 assert\display "positional args in help" {
-	help: generate-help {
+	help7: generate-help {
 		input: string required doc "Input file"
 		output: string optional doc "Output file"  
 		extra: string many doc "Extra files"
 	}
 	all {
-		help .contains? "<input>"
-		help .contains? "[output]"
-		help .contains? "[extra...]"
+		contains help7 "<input>"
+		contains help7 "[output]"
+		contains help7 "[extra...]"
 	}
 } true
 
 ; ### Mixed flags and positionals help
 assert\display "mixed flags and positionals help" {
-	help: generate-help {
+	help8: generate-help {
 		program "processor"
 		-v|verbose flag doc "Verbose output"
 		-f|format string optional "json" doc "Output format"
@@ -134,31 +134,31 @@ assert\display "mixed flags and positionals help" {
 		args: string many doc "Additional arguments"
 	}
 	all {
-		help .contains? "processor [options] <input> [args...]"
-		help .contains? "-v, --verbose"
-		help .contains? "(default: \"json\")"
+		contains help8 "processor [options] <input> [args...]"
+		contains help8 "-v, --verbose"
+		contains help8 "(default: \"json\")"
 	}
 } true
 
 ; ### Error message formatting
 assert\display "error formatting basic" {
-	errors: dict { "output" "required" }
-	formatted: format-parse-errors errors
-	formatted .contains? "--output required"
+	errors1: dict { "output" "required" }
+	formatted1: format-parse-errors errors1
+	contains formatted1 "--output required"
 } true
 
 assert\display "error formatting multiple" {
-	errors: dict { "port" "must be >= 1024" "output" "required" }
-	formatted: format-parse-errors errors
+	errors2: dict { "port" "must be >= 1024" "output" "required" }
+	formatted2: format-parse-errors errors2
 	all {
-		formatted .contains? "--port must be >= 1024"
-		formatted .contains? "--output required"
+		contains formatted2 "--port must be >= 1024"
+		contains formatted2 "--output required"
 	}
 } true
 
 ; ### Documentation completeness tests  
 assert\display "comprehensive spec documentation" {
-	spec: {
+	spec3: {
 		program "TestTool"
 		description "Tool for testing CLI parsing"
 		-v|verbose flag doc "Enable verbose logging"
@@ -178,29 +178,29 @@ assert\display "comprehensive spec documentation" {
 		}
 	}
 	
-	mainHelp: generate-help spec
-	processHelp: generate-help\command spec "process"
-	validateHelp: generate-help\command spec "validate"
+	mainHelp: generate-help spec3
+	processHelp: generate-help\command spec3 "process"
+	validateHelp: generate-help\command spec3 "validate"
 	
 	all {
 		; Main help completeness
-		mainHelp .contains? "TestTool"
-		mainHelp .contains? "Tool for testing CLI parsing"
-		mainHelp .contains? "Commands:"
-		mainHelp .contains? "process"
-		mainHelp .contains? "validate"
+		contains mainHelp "TestTool"
+		contains mainHelp "Tool for testing CLI parsing"
+		contains mainHelp "Commands:"
+		contains mainHelp "process"
+		contains mainHelp "validate"
 		
 		; Process subcommand help
-		processHelp .contains? "TestTool process"
-		processHelp .contains? "-f, --format"
-		processHelp .contains? "(default: \"json\")"
-		processHelp .contains? "<input>"
+		contains processHelp "TestTool process"
+		contains processHelp "-f, --format"
+		contains processHelp "(default: \"json\")"
+		contains processHelp "<input>"
 		
 		; Validate subcommand help  
-		validateHelp .contains? "TestTool validate"
-		validateHelp .contains? "--schema"
-		validateHelp .contains? "(required)"
-		validateHelp .contains? "[files...]"
+		contains validateHelp "TestTool validate"
+		contains validateHelp "--schema"
+		contains validateHelp "(required)"
+		contains validateHelp "[files...]"
 	}
 } true
 

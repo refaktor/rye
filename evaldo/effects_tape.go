@@ -208,6 +208,9 @@ func FlushEffectRecord(ps *env.ProgramState, path string) error {
 	if ps.EffectMode.Record == nil {
 		return nil
 	}
+	if err := ps.EffectMode.Record.Err(); err != nil {
+		return err
+	}
 	entries := ps.EffectMode.Record.Snapshot()
 	var b strings.Builder
 	b.WriteString("rye-effects 1\n")

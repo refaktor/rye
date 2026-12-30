@@ -845,17 +845,25 @@ var builtins_baseio = map[string]*env.Builtin{
 					ps.FailureFlag = true
 					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("error creating pipe: %v", err), "capture-stdout")
 				}
-				os.Stdout = w
+				defer r.Close()
 
-				outC := make(chan string, 1000)
+				os.Stdout = w
+				restored := false
+				restoreStdout := func() {
+					if restored {
+						return
+					}
+					restored = true
+					w.Close()
+					os.Stdout = old
+				}
+				defer restoreStdout()
+
+				outC := make(chan string, 1)
 				g := errgroup.Group{}
 				g.Go(func() error {
 					var buf bytes.Buffer
-					_, err := io.Copy(&buf, r)
-					if err != nil {
-						w.Close()
-						os.Stdout = old
-						fmt.Println(err.Error())
+					if _, err := io.Copy(&buf, r); err != nil {
 						return err
 					}
 					outC <- buf.String()
@@ -863,24 +871,26 @@ var builtins_baseio = map[string]*env.Builtin{
 				})
 
 				ser := ps.Ser
+				oldFile, oldLine := ps.BlockFile, ps.BlockLine
 				ps.Ser = bloc.Series
 				ps.BlockFile = bloc.FileName
 				ps.BlockLine = bloc.Line
 				evaldo.Eval(ps)
 				ps.Ser = ser
+				ps.BlockFile, ps.BlockLine = oldFile, oldLine
 
-				w.Close()
-				os.Stdout = old
+				restoreStdout()
 
 				if err := g.Wait(); err != nil {
 					return evaldo.MakeBuiltinError(ps, fmt.Sprintf("Error reading stdout: %v", err), "capture-stdout")
 				}
 				out := <-outC
 
-				ps.SkipFlag = false
-				evaldo.MaybeDisplayFailureOrError(ps, ps.Idx, "capture-stdout")
-
-				if ps.ErrorFlag {
+				// capture-stdout is only an I/O boundary. Preserve the block's
+				// control-flow result so failures/errors/returns remain visible to
+				// callers (and to try/fix handlers) instead of becoming a success
+				// value or being reported prematurely under capture-stdout's name.
+				if ps.ErrorFlag || ps.FailureFlag || ps.ReturnFlag {
 					return ps.Res
 				}
 				return *env.NewString(out)

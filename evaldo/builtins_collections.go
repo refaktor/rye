@@ -77,6 +77,236 @@ func listNumericElement(obj any) (value float64, isInt bool, ok bool) {
 	}
 }
 
+func splitStringAtFirst(ps *env.ProgramState, value string, sep env.Object, name string) (string, string, env.Object) {
+	switch s := sep.(type) {
+	case env.String:
+		i := strings.Index(value, s.Value)
+		if i < 0 {
+			return value, "", nil
+		}
+		return value[:i], value[i+len(s.Value):], nil
+	case env.Native:
+		re, ok := asRegexp(s)
+		if !ok {
+			return "", "", MakeArgError(ps, 2, []env.Type{env.StringType, env.NativeType}, name)
+		}
+		loc := re.FindStringIndex(value)
+		if loc == nil {
+			return value, "", nil
+		}
+		return value[:loc[0]], value[loc[1]:], nil
+	default:
+		return "", "", MakeArgError(ps, 2, []env.Type{env.StringType, env.NativeType}, name)
+	}
+}
+
+func numericSeriesValue(ps *env.ProgramState, obj env.Object, name string) (float64, env.Object) {
+	switch v := obj.(type) {
+	case env.Integer:
+		return float64(v.Value), nil
+	case env.Decimal:
+		return v.Value, nil
+	default:
+		return 0, MakeArgError(ps, 2, []env.Type{env.IntegerType, env.DecimalType}, name)
+	}
+}
+
+func vectorValues(obj env.Object) ([]float64, bool) {
+	switch v := obj.(type) {
+	case env.Vector:
+		return v.Value, true
+	case *env.Vector:
+		return v.Value, true
+	default:
+		return nil, false
+	}
+}
+
+func vectorBeforeAfter(ps *env.ProgramState, values []float64, sep env.Object, after bool, name string) env.Object {
+	target, errObj := numericSeriesValue(ps, sep, name)
+	if errObj != nil {
+		return errObj
+	}
+	idx := -1
+	for i, v := range values {
+		if v == target {
+			idx = i
+			break
+		}
+	}
+	var data []float64
+	if idx < 0 {
+		if after {
+			data = []float64{}
+		} else {
+			data = slices.Clone(values)
+		}
+	} else if after {
+		data = slices.Clone(values[idx+1:])
+	} else {
+		data = slices.Clone(values[:idx])
+	}
+	return *env.NewVector(data)
+}
+
+func matrixBeforeAfter(ps *env.ProgramState, m env.Matrix, sep env.Object, after bool, name string) env.Object {
+	sepVals, ok := vectorValues(sep)
+	if !ok {
+		return MakeArgError(ps, 2, []env.Type{env.VectorType}, name)
+	}
+	idx := -1
+	for r := 0; r < m.Rows; r++ {
+		if len(sepVals) != m.Cols {
+			continue
+		}
+		match := true
+		for c := 0; c < m.Cols; c++ {
+			if m.Get(r, c) != sepVals[c] {
+				match = false
+				break
+			}
+		}
+		if match {
+			idx = r
+			break
+		}
+	}
+	start, end := 0, m.Rows
+	if idx < 0 {
+		if after {
+			start, end = 0, 0
+		}
+	} else if after {
+		start = idx + 1
+	} else {
+		end = idx
+	}
+	newRows := end - start
+	newData := make([]float64, newRows*m.Cols)
+	copy(newData, m.Data[start*m.Cols:end*m.Cols])
+	return *env.NewMatrixWithData(newRows, m.Cols, newData)
+}
+
+func tableBeforeAfter(s env.Table, sep env.Object, after bool, name string) env.Table {
+	idx := -1
+	if sepRow, ok := sep.(env.TableRow); ok {
+		for i := range s.Rows {
+			if s.Rows[i].Equal(sepRow) {
+				idx = i
+				break
+			}
+		}
+	} else if sepRow, ok := sep.(*env.TableRow); ok && sepRow != nil {
+		for i := range s.Rows {
+			if s.Rows[i].Equal(*sepRow) {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		if after {
+			return tableFromRows(s, nil)
+		}
+		return tableFromRows(s, s.Rows)
+	}
+	if after {
+		return tableFromRows(s, s.Rows[idx+1:])
+	}
+	return tableFromRows(s, s.Rows[:idx])
+}
+
+func beforeAfterSeries(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, after bool, name string) env.Object {
+	switch s := arg0.(type) {
+	case env.String:
+		before, afterPart, errObj := splitStringAtFirst(ps, s.Value, arg1, name)
+		if errObj != nil {
+			return errObj
+		}
+		if after {
+			return *env.NewString(afterPart)
+		}
+		return *env.NewString(before)
+	case env.Secret:
+		before, afterPart, errObj := splitStringAtFirst(ps, s.Value, arg1, name)
+		if errObj != nil {
+			return errObj
+		}
+		if after {
+			return *env.NewSecret(afterPart)
+		}
+		return *env.NewSecret(before)
+	case env.Block:
+		idx := util.IndexOfSlice(ps, s.Series.S, arg1)
+		if idx < 0 {
+			if after {
+				return *env.NewBlock(*env.NewTSeries([]env.Object{}))
+			}
+			return *env.NewBlock(*env.NewTSeries(slices.Clone(s.Series.S)))
+		}
+		if after {
+			return *env.NewBlock(*env.NewTSeries(slices.Clone(s.Series.S[idx+1:])))
+		}
+		return *env.NewBlock(*env.NewTSeries(slices.Clone(s.Series.S[:idx])))
+	case env.List:
+		idx := -1
+		for i, v := range s.Data {
+			if env.ToRyeValue(v).Equal(arg1) {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			if after {
+				return env.NewList([]any{})
+			}
+			return env.NewList(slices.Clone(s.Data))
+		}
+		if after {
+			return env.NewList(slices.Clone(s.Data[idx+1:]))
+		}
+		return env.NewList(slices.Clone(s.Data[:idx]))
+	case env.Bytes:
+		sepInt, ok := arg1.(env.Integer)
+		if !ok || sepInt.Value < 0 || sepInt.Value > 255 {
+			return MakeArgError(ps, 2, []env.Type{env.IntegerType}, name)
+		}
+		target := byte(sepInt.Value)
+		idx := -1
+		for i, b := range s.Value {
+			if b == target {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			if after {
+				return *env.NewBytes([]byte{})
+			}
+			return *env.NewBytes(slices.Clone(s.Value))
+		}
+		if after {
+			return *env.NewBytes(slices.Clone(s.Value[idx+1:]))
+		}
+		return *env.NewBytes(slices.Clone(s.Value[:idx]))
+	case env.Vector:
+		return vectorBeforeAfter(ps, s.Value, arg1, after, name)
+	case *env.Vector:
+		return vectorBeforeAfter(ps, s.Value, arg1, after, name)
+	case env.Matrix:
+		return matrixBeforeAfter(ps, s, arg1, after, name)
+	case *env.Matrix:
+		return matrixBeforeAfter(ps, *s, arg1, after, name)
+	case env.Table:
+		return tableBeforeAfter(s, arg1, after, name)
+	case *env.Table:
+		t := tableBeforeAfter(*s, arg1, after, name)
+		return &t
+	default:
+		return MakeArgError2(ps, 1, []env.Type{env.StringType, env.SecretType, env.BlockType, env.ListType, env.BytesType, env.VectorType, env.MatrixType, env.TableType}, name, arg0)
+	}
+}
+
 var builtins_collection = map[string]*env.Builtin{
 
 	//
@@ -1266,6 +1496,50 @@ var builtins_collection = map[string]*env.Builtin{
 			default:
 				return MakeArgError(ps, 2, []env.Type{env.IntegerType}, "rest\\from")
 			}
+		},
+	},
+
+	// Tests:
+	// equal { "asd#sad" .before "#" } "asd"
+	// equal { "one::two::three" .before "::" } "one"
+	// equal { "asd#sad" .before "-" } "asd#sad"
+	// equal { { 1 2 3 4 } .before 3 } { 1 2 }
+	// equal { list { 1 2 3 4 } .before 3 } list { 1 2 }
+	// equal { "aé😀b" .before "😀" } "aé"
+	// Args:
+	// * series: String, secret, block, list, bytes, vector, matrix, or table to search
+	// * separator: Value or substring marking the split point
+	// Returns:
+	// * the part of the series before the first occurrence of the separator (the whole series if not found)
+	"before": { // **
+		Effect: env.EffNone,
+		Argsn:  2,
+		Pure:   true,
+		Doc:    "Returns the portion of a string or series before the first occurrence of a separator.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			return beforeAfterSeries(ps, arg0, arg1, false, "before")
+		},
+	},
+
+	// Tests:
+	// equal { "asd#sad" .after "#" } "sad"
+	// equal { "one::two::three" .after "::" } "two::three"
+	// equal { "asd#sad" .after "-" } ""
+	// equal { { 1 2 3 4 } .after 3 } { 4 }
+	// equal { list { 1 2 3 4 } .after 3 } list { 4 }
+	// equal { "aé😀b" .after "😀" } "b"
+	// Args:
+	// * series: String, secret, block, list, bytes, vector, matrix, or table to search
+	// * separator: Value or substring marking the split point
+	// Returns:
+	// * the part of the series after the first occurrence of the separator (empty series if not found)
+	"after": { // **
+		Effect: env.EffNone,
+		Argsn:  2,
+		Pure:   true,
+		Doc:    "Returns the portion of a string or series after the first occurrence of a separator.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			return beforeAfterSeries(ps, arg0, arg1, true, "after")
 		},
 	},
 

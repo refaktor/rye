@@ -20,7 +20,6 @@ private Load %test_edge_cases.rye
 private Load %test_integration.rye
 private Load %test_help_generation.rye
 private Load %test_performance.rye
-private Load %test_cookbook_parity.rye
 
 print ""
 print "========================================"

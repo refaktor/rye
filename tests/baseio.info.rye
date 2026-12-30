@@ -1807,7 +1807,7 @@ section "Table files" "Load and save tables as CSV, TSV or XLSX files." {
 	}
 
 	{
-		"equal {\ncc os\nf:: mktemp ++ \"/test.csv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\csv spr1\nspr2:: Load\\csv f |autotype 1.0\nspr1 = spr2\n} true"
+		"equal {\ncc os\nf:: mktemp ++ \"/test.csv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\csv spr1\nspr2:: Load\\csv f |autotype\nspr1 = spr2\n} true"
 	}
 
 	group "file-uri//Load\\csv"
@@ -1824,7 +1824,7 @@ section "Table files" "Load and save tables as CSV, TSV or XLSX files." {
 	}
 
 	{
-		"equal {\ncc os\nf:: mktemp ++ \"/test.csv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\csv spr1\nspr2:: Load\\csv f \",\" |autotype 1.0\nspr1 = spr2\n} true"
+		"equal {\ncc os\nf:: mktemp ++ \"/test.csv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\csv spr1\nspr2:: Load\\csv f \",\" |autotype\nspr1 = spr2\n} true"
 	}
 
 	group "file-uri//Load\\csv\\ignore-bad"
@@ -1856,7 +1856,7 @@ section "Table files" "Load and save tables as CSV, TSV or XLSX files." {
 	}
 
 	{
-		"equal {\ncc os\nf:: mktemp ++ \"/test.tsv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\tsv spr1\nspr2:: Load\\tsv f |autotype 1.0\nspr1 = spr2\n} true"
+		"equal {\ncc os\nf:: mktemp ++ \"/test.tsv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\tsv spr1\nspr2:: Load\\tsv f |autotype\nspr1 = spr2\n} true"
 	}
 
 	group "file-uri//Save\\csv"
@@ -1873,7 +1873,7 @@ section "Table files" "Load and save tables as CSV, TSV or XLSX files." {
 	}
 
 	{
-		"equal {\ncc os\nf:: mktemp ++ \"/test.csv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\csv spr1\nspr2:: Load\\csv f \",\" |autotype 1.0\nspr1 = spr2\n} true"
+		"equal {\ncc os\nf:: mktemp ++ \"/test.csv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\csv spr1\nspr2:: Load\\csv f \",\" |autotype\nspr1 = spr2\n} true"
 	}
 
 	group "file-uri//Save\\tsv"
@@ -1890,41 +1890,7 @@ section "Table files" "Load and save tables as CSV, TSV or XLSX files." {
 	}
 
 	{
-		"equal {\ncc os\nf:: mktemp ++ \"/test.tsv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\tsv spr1\nspr2:: Load\\tsv f |autotype 1.0\nspr1 = spr2\n} true"
-	}
-
-	group "file-uri//Load\\xlsx"
-	"Loads the first sheet in an .xlsx file to a Table. Cells starting with \"{\" are loaded as Rye code."
-	{
-		argsn 1
-		arg `file-uri - location of xlsx file to load`
-		returns `Table containing the first sheet of the XLSX file.`
-	}
-
-	{
-		equal { type? Save\xlsx (os/mktemp ++ "/test.xlsx") table { "a" "b" } { 1 "x" 2 "y" } } 'table
-	}
-
-	{
-		"equal {\ncc os\nf:: mktemp ++ \"/test.xlsx\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\xlsx spr1\nspr2:: Load\\xlsx f |autotype 1.0\nspr1 = spr2\n} true"
-	}
-
-	group "file-uri//Save\\xlsx"
-	"Saves a Table to a .xlsx file. Block cells are serialized with their Rye dump."
-	{
-		argsn 2
-		arg `file-uri - where to save the table as a .xlsx file`
-		arg `table    - the table to save`
-		returns `the saved Table.`
-	}
-
-	{
-		equal { type? Save\xlsx (os/mktemp ++ "/save.xlsx") table { "a" "b" } { 1 "x" } } 'table
-		equal { f:: (os/mktemp ++ "/block.xlsx") Save\xlsx f table { "a" } { { 12 123 123 "asds" } } Load\xlsx f |first |-> "a" } { 12 123 123 "asds" }
-	}
-
-	{
-		"equal {\ncc os\nf:: mktemp ++ \"/test.xlsx\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\xlsx spr1\nspr2:: Load\\xlsx f |autotype 1.0\nspr1 = spr2\n} true"
+		"equal {\ncc os\nf:: mktemp ++ \"/test.tsv\"\nspr1:: table { \"a\" \"b\" \"c\" } { 1 1.1 \"a\" 2 2.2 \"b\" 3 3.3 \"c\" }\nf .Save\\tsv spr1\nspr2:: Load\\tsv f |autotype\nspr1 = spr2\n} true"
 	}
 
 }
@@ -2749,111 +2715,6 @@ section "OS" "OS related functions" {
 		argsn 1
 		arg `path: uri representing directory path to create`
 		returns `path uri if successful`
-	}
-
-	{
-	}
-
-	{
-	}
-
-	group "host-info?"
-	"Gets information about the host system."
-	{
-		arg `none`
-		returns `dictionary containing information about the host system (hostname, uptime, OS, etc.)`
-	}
-
-	{
-	}
-
-	{
-	}
-
-	group "users?"
-	"Gets information about users currently logged into the system."
-	{
-		arg `none`
-		returns `table containing information about users (user, terminal, host, started)`
-	}
-
-	{
-	}
-
-	{
-	}
-
-	group "load-avg?"
-	"Gets the system load average over the last 1, 5, and 15 minutes."
-	{
-		arg `none`
-		returns `dictionary with keys "1", "5", and "15" representing load averages`
-	}
-
-	{
-	}
-
-	{
-	}
-
-	group "virtual-memory?"
-	"Gets information about virtual memory usage."
-	{
-		arg `none`
-		returns `dictionary containing information about virtual memory (total, free, used-percent)`
-	}
-
-	{
-	}
-
-	{
-	}
-
-	group "disk-usage?"
-	"Gets disk usage information for all partitions."
-	{
-		arg `none`
-		returns `table containing disk usage information for all partitions`
-	}
-
-	{
-	}
-
-	{
-	}
-
-	group "pids?"
-	"Gets a list of all process IDs currently running."
-	{
-		arg `none`
-		returns `block of integers representing process IDs`
-	}
-
-	{
-	}
-
-	{
-	}
-
-	group "processes\\table?"
-	"Gets detailed information about all running processes."
-	{
-		arg `none`
-		returns `table containing detailed information about all running processes`
-	}
-
-	{
-	}
-
-	{
-	}
-
-	group "process"
-	"Gets a native process object by PID (same as process?)."
-	{
-		argsn 1
-		arg `pid: integer process ID`
-		returns `dictionary containing detailed information about the specified process`
 	}
 
 	{

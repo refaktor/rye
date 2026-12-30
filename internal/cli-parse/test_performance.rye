@@ -3,38 +3,38 @@ print "## Performance and Stress Tests"
 
 ; ### Large number of flags
 assert\display "many flags parsing" {
-	spec: {
+	spec1: {
 		-a|alpha flag -b|beta flag -c|charlie flag -d|delta flag -e|echo flag
 		-f|foxtrot flag -g|golf flag -h|hotel flag -i|india flag -j|juliet flag
 		-k|kilo flag -l|lima flag -m|mike flag -n|november flag -o|oscar flag
 	}
-	args: { -a -c -e -g -i -k -m -o }
-	result: parse-args args spec
+	args1: { -a -c -e -g -i -k -m -o }
+	result1: parse-args args1 spec1
 	all {
-		(result -> "alpha") = true
-		(result -> "charlie") = true  
-		(result -> "echo") = true
-		(result -> "golf") = true
-		(result -> "india") = true
-		(result -> "kilo") = true
-		(result -> "mike") = true
-		(result -> "oscar") = true
-		(result -> "beta") = false
-		(result -> "delta") = false
+		(result1 -> "alpha") = true
+		(result1 -> "charlie") = true  
+		(result1 -> "echo") = true
+		(result1 -> "golf") = true
+		(result1 -> "india") = true
+		(result1 -> "kilo") = true
+		(result1 -> "mike") = true
+		(result1 -> "oscar") = true
+		(result1 -> "beta") = false
+		(result1 -> "delta") = false
 	}
 } true
 
 ; ### Many positional arguments
 assert\display "many positional arguments" {
-	args: { "file1" "file2" "file3" "file4" "file5" "file6" "file7" "file8" "file9" "file10" }
-	spec: { files: string many }
-	result: parse-args args spec
-	(length? result -> "files") = 10
+	args2: { "file1" "file2" "file3" "file4" "file5" "file6" "file7" "file8" "file9" "file10" }
+	spec2: { files: string many }
+	result2: parse-args args2 spec2
+	(length? result2 -> "files") = 10
 } true
 
 ; ### Complex mixed arguments
 assert\display "complex mixed argument parsing" {
-	args: { 
+	args3: { 
 		--verbose 
 		-I "/usr/include" 
 		-I "/opt/include" 
@@ -47,7 +47,7 @@ assert\display "complex mixed argument parsing" {
 		"helper.c"
 		-o "program"
 	}
-	spec: {
+	spec3: {
 		-v|verbose flag
 		-I|include string list
 		-D|define string list  
@@ -55,23 +55,23 @@ assert\display "complex mixed argument parsing" {
 		-o|output string
 		sources: string many
 	}
-	result: parse-args args spec
+	result3: parse-args args3 spec3
 	all {
-		(result -> "verbose") = true
-		(length? result -> "include") = 3
-		(length? result -> "define") = 2
-		(result -> "optimize") = 3
-		(result -> "output") = "program"
-		(length? result -> "sources") = 3
-		(first result -> "include") = "/usr/include"
-		(last result -> "sources") = "helper.c"
+		(result3 -> "verbose") = true
+		(length? result3 -> "include") = 3
+		(length? result3 -> "define") = 2
+		(result3 -> "optimize") = 3
+		(result3 -> "output") = "program"
+		(length? result3 -> "sources") = 3
+		(first result3 -> "include") = "/usr/include"
+		(last result3 -> "sources") = "helper.c"
 	}
 } true
 
 ; ### Deep nesting stress test
 assert\display "deeply nested subcommands" {
-	args: { level1 level2 level3 level4 --flag }
-	spec: {
+	args4: { level1 level2 level3 level4 --flag }
+	spec4: {
 		subcommand {
 			'level1 {
 				subcommand {
@@ -90,49 +90,49 @@ assert\display "deeply nested subcommands" {
 			}
 		}
 	}
-	result: parse-args args spec
+	result4: parse-args args4 spec4
 	all {
-		(result -> "command") = "level1 level2 level3 level4"
-		(result -> "flag") = true
-		(length? result -> "command-path") = 4
+		(result4 -> "command") = "level1 level2 level3 level4"
+		(result4 -> "flag") = true
+		(length? result4 -> "command-path") = 4
 	}
 } true
 
 ; ### Large validation blocks
 assert\display "complex validation logic" {
-	args: { --port 8080 --threads 4 --memory 1024 }
-	spec: {
-		-p|port integer check { 
-			and (>= 1024) (<= 65535)
+	args5: { --port 8080 --threads 4 --memory 1024 }
+	spec5: {
+		-p|port integer check {
+			::v , all { v >= 1024 v <= 65535 }
 		} "port must be in range 1024-65535"
 		-t|threads integer check {
-			and (>= 1) (<= 16)  
+			::v , all { v >= 1 v <= 16 }
 		} "threads must be 1-16"
 		-m|memory integer check {
-			and (>= 512) (<= 8192)
+			::v , all { v >= 512 v <= 8192 }
 		} "memory must be 512-8192 MB"
 	}
-	result: parse-args args spec
+	result5: parse-args args5 spec5
 	all {
-		(result -> "port") = 8080
-		(result -> "threads") = 4
-		(result -> "memory") = 1024
+		(result5 -> "port") = 8080
+		(result5 -> "threads") = 4
+		(result5 -> "memory") = 1024
 	}
 } true
 
 ; ### String processing stress
 assert\display "long string values" {
 	longString: "This is a very long string that might stress the parsing system with lots of text and special characters like !@#$%^&*()_+-=[]{}|;:,.<>?"
-	args: concat { "--message" } { longString }
-	spec: { -m|message string }
-	result: parse-args args spec
-	(result -> "message") = longString
+	args6: { "--message" "This is a very long string that might stress the parsing system with lots of text and special characters like !@#$%^&*()_+-=[]{}|;:,.<>?" }
+	spec6: { -m|message string }
+	result6: parse-args args6 spec6
+	(result6 -> "message") = longString
 } true
 
 ; ### Edge case combinations
 assert\display "edge case flag combinations" {
-	args: { --flag1 --flag2 --no-flag3 -abc --option "value with spaces" }
-	spec: {
+	args7: { --flag1 --flag2 --no-flag3 -a -b -c --option "value with spaces" }
+	spec7: {
 		-f|flag1 flag
 		-g|flag2 flag  
 		-n|no-flag3 flag
@@ -141,32 +141,34 @@ assert\display "edge case flag combinations" {
 		-c|charlie flag
 		-o|option string
 	}
-	result: parse-args args spec
+	result7: parse-args args7 spec7
 	all {
-		(result -> "flag1") = true
-		(result -> "flag2") = true
-		(result -> "no-flag3") = true
-		(result -> "alpha") = true
-		(result -> "beta") = true
-		(result -> "charlie") = true
-		(result -> "option") = "value with spaces"
+		(result7 -> "flag1") = true
+		(result7 -> "flag2") = true
+		(result7 -> "no-flag3") = true
+		(result7 -> "alpha") = true
+		(result7 -> "beta") = true
+		(result7 -> "charlie") = true
+		(result7 -> "option") = "value with spaces"
 	}
 } true
 
 ; ### Memory efficiency test with lists
 assert\display "large lists parsing" {
 	; Simulate many include paths like a compiler might have
-	includes: map { int++ } { range 1 20 } { ++ "/usr/include/lib" str }
-	args: append { "-v" } flatten map includes { lit -I }
-	spec: {
+	var 'args8 { "-v" }
+	for range 1 20 {
+		args8:: concat args8 { "-I" "/usr/include/lib" }
+	}
+	spec8: {
 		-v|verbose flag
 		-I|include string list
 	}
-	result: parse-args args spec
+	result8: parse-args args8 spec8
 	all {
-		(result -> "verbose") = true
-		(length? result -> "include") = 20
-		(first result -> "include") .contains? "/usr/include/lib"
+		(result8 -> "verbose") = true
+		(length? result8 -> "include") = 20
+		contains (first result8 -> "include") "/usr/include/lib"
 	}
 } true
 

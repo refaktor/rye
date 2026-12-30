@@ -42,7 +42,7 @@ var Builtins_table_files = map[string]*env.Builtin{
 	//   f:: mktemp ++ "/test.csv"
 	//   spr1:: table { "a" "b" "c" } { 1 1.1 "a" 2 2.2 "b" 3 3.3 "c" }
 	//   f .Save\csv spr1
-	//   spr2:: Load\csv f |autotype 1.0
+	//   spr2:: Load\csv f |autotype
 	//   spr1 = spr2
 	//  } true
 	// Args:
@@ -104,7 +104,7 @@ var Builtins_table_files = map[string]*env.Builtin{
 	//   f:: mktemp ++ "/test.csv"
 	//   spr1:: table { "a" "b" "c" } { 1 1.1 "a" 2 2.2 "b" 3 3.3 "c" }
 	//   f .Save\csv spr1
-	//   spr2:: Load\csv f "," |autotype 1.0
+	//   spr2:: Load\csv f "," |autotype
 	//   spr1 = spr2
 	//  } true
 	// Args:
@@ -250,7 +250,7 @@ var Builtins_table_files = map[string]*env.Builtin{
 	//   f:: mktemp ++ "/test.tsv"
 	//   spr1:: table { "a" "b" "c" } { 1 1.1 "a" 2 2.2 "b" 3 3.3 "c" }
 	//   f .Save\tsv spr1
-	//   spr2:: Load\tsv f |autotype 1.0
+	//   spr2:: Load\tsv f |autotype
 	//   spr1 = spr2
 	//  } true
 	// Args:
@@ -313,7 +313,7 @@ var Builtins_table_files = map[string]*env.Builtin{
 	//   f:: mktemp ++ "/test.csv"
 	//   spr1:: table { "a" "b" "c" } { 1 1.1 "a" 2 2.2 "b" 3 3.3 "c" }
 	//   f .Save\csv spr1
-	//   spr2:: Load\csv f "," |autotype 1.0
+	//   spr2:: Load\csv f "," |autotype
 	//   spr1 = spr2
 	//  } true
 	// Args:
@@ -398,7 +398,7 @@ var Builtins_table_files = map[string]*env.Builtin{
 	//   f:: mktemp ++ "/test.tsv"
 	//   spr1:: table { "a" "b" "c" } { 1 1.1 "a" 2 2.2 "b" 3 3.3 "c" }
 	//   f .Save\tsv spr1
-	//   spr2:: Load\tsv f |autotype 1.0
+	//   spr2:: Load\tsv f |autotype
 	//   spr1 = spr2
 	//  } true
 	// Args:

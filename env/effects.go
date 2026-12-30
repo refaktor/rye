@@ -67,10 +67,10 @@ func (t *EffectTape) NextInput(name string) (EffectEntry, bool) {
 		return EffectEntry{}, false
 	}
 	entry := t.Inputs[t.InputPos]
-	t.InputPos++
 	if entry.Name != name {
 		return EffectEntry{}, false
 	}
+	t.InputPos++
 	return entry, true
 }
 
@@ -126,6 +126,25 @@ func (t *EffectTape) addMismatch(msg string) {
 type EffectRecorder struct {
 	mu      sync.Mutex
 	Entries []EffectEntry
+	invalid error
+}
+
+// Invalidate prevents an incomplete or unreplayable recording from being written.
+func (r *EffectRecorder) Invalidate(err error) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.invalid == nil {
+		r.invalid = err
+	}
+}
+
+func (r *EffectRecorder) Err() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.invalid
 }
 
 // Add appends an effect entry in execution order.

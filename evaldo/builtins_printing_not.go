@@ -20,6 +20,21 @@ func DisplayRyeValue(ps *env.ProgramState, arg0 env.Object, interactive bool) (e
 }
 
 var builtins_printing = map[string]*env.Builtin{
+	// Example: "## Status\n\n**Ready** — [Docs](https://example.org)" |print\rich
+	"print\\rich": {
+		Effect: env.EffOutput,
+		Argsn:  1,
+		Doc:    "Prints Markdown with terminal styling and returns the original string. Redirected output and NO_COLOR omit styles. Builds without Markdown print the source text instead.",
+		Fn:     printRich,
+	},
+
+	// Example: "All checks passed" .print\color 'green
+	"print\\color": {
+		Effect: env.EffOutput,
+		Argsn:  2,
+		Doc:    "Prints a value in a named foreground color on a terminal, then returns the value. Colors: black, red, green, yellow, blue, magenta, cyan, white, default.",
+		Fn:     printColor,
+	},
 
 	//
 	// ##### Printing ##### "Functions for displaying and formatting values"
@@ -352,8 +367,8 @@ var builtins_printing = map[string]*env.Builtin{
 	// * the input value.
 	"probe\\": {
 		Effect: env.EffOutput,
-		Argsn: 2,
-		Doc:   "Prints a prefix string followed by detailed type and value information about a value, followed by a newline, returning the input value.",
+		Argsn:  2,
+		Doc:    "Prints a prefix string followed by detailed type and value information about a value, followed by a newline, returning the input value.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch prefix := arg1.(type) {
 			case env.String:

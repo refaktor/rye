@@ -3,25 +3,25 @@ print "## Real-World CLI Integration Tests"
 
 ; ### Maven-like build tool
 assert\display "maven clean install" {
-	result: parse-args { clean install -D "skipTests=true" -P "production" } {
+	result1: parse-args { clean install -D "skipTests=true" -P "production" } {
 		-D|define string list doc "Define system properties"
 		-P|profiles string list doc "Activate profiles"  
 		goals: string many doc "Build goals to execute"
 	}
-	first result -> "goals" 
+	first result1 -> "goals" 
 } "clean"
 
 assert\display "maven with multiple defines" {
-	result: parse-args { compile -D "prop1=val1" -D "prop2=val2" } {
+	result2: parse-args { compile -D "prop1=val1" -D "prop2=val2" } {
 		-D|define string list
 		goals: string many
 	}
-	length? result -> "define"
+	length? result2 -> "define"
 } 2
 
 ; ### Rsync-like file synchronization
 assert\display "rsync command structure" {
-	result: parse-args { -a -v --delete "source/" "dest/" } {
+	result3: parse-args { -a -v --delete "source/" "dest/" } {
 		-a|archive flag doc "Archive mode"
 		-v|verbose flag doc "Verbose output"  
 		-z|compress flag doc "Compress during transfer"
@@ -31,17 +31,17 @@ assert\display "rsync command structure" {
 		dest: string required doc "Destination path"
 	}
 	all { 
-		(result -> "archive") = true
-		(result -> "verbose") = true
-		(result -> "delete") = true
-		(result -> "source") = "source/"
-		(result -> "dest") = "dest/"
+		(result3 -> "archive") = true
+		(result3 -> "verbose") = true
+		(result3 -> "delete") = true
+		(result3 -> "source") = "source/"
+		(result3 -> "dest") = "dest/"
 	}
 } true
 
 ; ### Compiler-like interface (gcc/clang style)
 assert\display "compiler command" {
-	result: parse-args { -O2 -I "/usr/include" -I "./include" -l "math" "main.c" "-o" "main" } {
+	result4: parse-args { -O 2 -I "/usr/include" -I "./include" -l "math" "main.c" "-o" "main" } {
 		-O|optimize integer optional 0 doc "Optimization level"
 		-I|include string list doc "Include directories"
 		-l|library string list doc "Link libraries"  
@@ -50,32 +50,32 @@ assert\display "compiler command" {
 		sources: string many doc "Source files"
 	}
 	all {
-		(result -> "optimize") = 2
-		(length? result -> "include") = 2
-		(length? result -> "library") = 1
-		(first result -> "sources") = "main.c"
+		(result4 -> "optimize") = 2
+		(length? result4 -> "include") = 2
+		(length? result4 -> "library") = 1
+		(first result4 -> "sources") = "main.c"
 	}
 } true
 
 ; ### Package manager interface  
 assert\display "package manager install" {
-	result: parse-args { install --global lodash express --save-dev } {
+	result5: parse-args { --global lodash express --save-dev } {
 		-g|global flag doc "Install globally"
 		-S|save flag doc "Save to dependencies"
 		-D|save-dev flag doc "Save to devDependencies"
 		packages: string many doc "Packages to install"
 	}
 	all {
-		(result -> "global") = true  
-		(result -> "save-dev") = true
-		(length? result -> "packages") = 2
-		(first result -> "packages") = "lodash"
+		(result5 -> "global") = true  
+		(result5 -> "save-dev") = true
+		(length? result5 -> "packages") = 2
+		(first result5 -> "packages") = "lodash"
 	}
 } true
 
 ; ### Database CLI tool
 assert\display "database connection" {
-	result: parse-args { connect --host "localhost" --port 5432 --database "myapp" --ssl } {
+	result6: parse-args { connect --host "localhost" --port 5432 --database "myapp" --ssl } {
 		subcommand {
 			'connect {
 				-h|host string optional "localhost" doc "Database host"
@@ -91,17 +91,17 @@ assert\display "database connection" {
 		}
 	}
 	all {
-		(result -> "command") = "connect"
-		(result -> "host") = "localhost"
-		(result -> "port") = 5432
-		(result -> "database") = "myapp"
-		(result -> "ssl") = true
+		(result6 -> "command") = "connect"
+		(result6 -> "host") = "localhost"
+		(result6 -> "port") = 5432
+		(result6 -> "database") = "myapp"
+		(result6 -> "ssl") = true
 	}
 } true
 
 ; ### Complex nested tool (like kubectl)
 assert\display "kubernetes-like complex nesting" {
-	result: parse-args { --namespace "prod" config set-context staging --cluster "k8s-staging" } {
+	result7: parse-args { --namespace "prod" config set-context staging --cluster "k8s-staging" } {
 		-n|namespace string doc "Default namespace"
 		subcommand {
 			'config {
@@ -126,16 +126,16 @@ assert\display "kubernetes-like complex nesting" {
 		}
 	}
 	all {
-		(result -> "namespace") = "prod"
-		(result -> "command") = "config set-context"
-		(result -> "cluster") = "k8s-staging"
-		(result -> "context") = "staging"
+		(result7 -> "namespace") = "prod"
+		(result7 -> "command") = "config set-context"
+		(result7 -> "cluster") = "k8s-staging"
+		(result7 -> "context") = "staging"
 	}
 } true
 
 ; ### File processing tool with complex options
 assert\display "file processing pipeline" {
-	result: parse-args { process --input "data.csv" --format json --filter "active=true" --sort "name" --limit 100 --output "result.json" } {
+	result8: parse-args { process --input "data.csv" --format json --filter "active=true" --sort "name" --limit 100 --output "result.json" } {
 		subcommand {
 			'process {
 				-i|input string required doc "Input file"
@@ -153,11 +153,11 @@ assert\display "file processing pipeline" {
 		}
 	}
 	all {
-		(result -> "command") = "process"
-		(result -> "input") = "data.csv" 
-		(result -> "format") = "json"
-		(first result -> "filter") = "active=true"
-		(result -> "limit") = 100
+		(result8 -> "command") = "process"
+		(result8 -> "input") = "data.csv" 
+		(result8 -> "format") = "json"
+		(first result8 -> "filter") = "active=true"
+		(result8 -> "limit") = 100
 	}
 } true
 

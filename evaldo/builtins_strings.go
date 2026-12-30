@@ -1152,6 +1152,33 @@ var builtins_string = map[string]*env.Builtin{
 	},
 
 	// Tests:
+	// equal { "a\nb\rc\r\n\n" |lines } { "a" "b" "c" "" "" }
+	// equal { "" |lines } { "" }
+	// Args:
+	// * string: String to split into lines
+	// Returns:
+	// * a block of strings, including empty lines
+	"lines": {
+		Effect: env.EffNone,
+		Argsn:  1,
+		Pure:   true,
+		Doc:    "Splits a string on LF, CR, or CRLF into a block of strings, preserving empty lines.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			str, ok := arg0.(env.String)
+			if !ok {
+				return MakeArgError(ps, 1, []env.Type{env.StringType}, "lines")
+			}
+			text := strings.ReplaceAll(str.Value, "\r\n", "\n")
+			parts := strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n")
+			result := make([]env.Object, len(parts))
+			for i, part := range parts {
+				result[i] = *env.NewString(part)
+			}
+			return *env.NewBlock(*env.NewTSeries(result))
+		},
+	},
+
+	// Tests:
 	// equal { split\quoted "`a,b`,c,d" "," "`" } { "`a,b`" "c" "d" }
 	// equal { split\quoted "'hello, world',foo,bar" "," "'" } { "'hello, world'" "foo" "bar" }
 	// Args:

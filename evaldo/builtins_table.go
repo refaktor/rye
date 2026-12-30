@@ -1976,6 +1976,24 @@ var Builtins_table = map[string]*env.Builtin{
 		},
 	},
 
+	"top-by": {
+		Effect: env.EffNone,
+		Argsn:  3,
+		Doc:    "Returns the first N rows after sorting by the given column descending, without changing the original table.",
+		Fn: func(ps *env.ProgramState, arg0, arg1, arg2, arg3, arg4 env.Object) env.Object {
+			return rankedTableRows(ps, arg0, arg1, arg2, true, "top-by")
+		},
+	},
+
+	"bottom-by": {
+		Effect: env.EffNone,
+		Argsn:  3,
+		Doc:    "Returns the first N rows after sorting by the given column ascending, without changing the original table.",
+		Fn: func(ps *env.ProgramState, arg0, arg1, arg2, arg3, arg4 env.Object) env.Object {
+			return rankedTableRows(ps, arg0, arg1, arg2, false, "bottom-by")
+		},
+	},
+
 	// Tests:
 	//  equal { table { "name" "age" } { "Bob" 25 "Alice" 29 "Charlie" 19 }
 	//  |add-indexes! { name } |indexes? } { "name" }
@@ -2043,17 +2061,36 @@ var Builtins_table = map[string]*env.Builtin{
 	},
 	// Tests:
 	//  equal { table { "age" } { 123 29 19 }
-	//  |autotype 1.0 |types? } { integer }
+	//  |autotype |types? } { integer }
+	// Args:
+	// * sheet: Table whose column types should be inferred.
+	// Returns:
+	// * the updated table with inferred column types.
+	"autotype": {
+		Effect: env.EffNone,
+		Argsn:  1,
+		Doc:    "Infers table column types, requiring all values in a column to convert.",
+		Fn: func(ps *env.ProgramState, arg0, arg1, arg2, arg3, arg4 env.Object) env.Object {
+			table, ok := arg0.(env.Table)
+			if !ok {
+				return MakeArgError(ps, 1, []env.Type{env.TableType}, "autotype")
+			}
+			return AutoType(ps, &table, 1.0)
+		},
+	},
+	// Tests:
+	//  equal { table { "age" } { "123" "29" "19" }
+	//  |autotype\ 1.0 |types? } { integer }
 	// Args:
 	// * sheet: Table whose column types should be inferred.
 	// * percent: Decimal fraction of values that must convert for a column to change type.
 	//
 	// Returns:
 	// * the updated table with inferred column types.
-	"autotype": {
+	"autotype\\": {
 		Effect: env.EffNone,
 		Argsn:  2,
-		Doc:    "Takes a table and tries to determine and change the types of columns.",
+		Doc:    "Infers table column types using the specified decimal conversion threshold.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) (res env.Object) {
 			switch spr := arg0.(type) {
 			case env.Table:
@@ -2061,10 +2098,10 @@ var Builtins_table = map[string]*env.Builtin{
 				case env.Decimal:
 					return AutoType(ps, &spr, percent.Value)
 				default:
-					return MakeArgError(ps, 2, []env.Type{env.DecimalType}, "autotype")
+					return MakeArgError(ps, 2, []env.Type{env.DecimalType}, "autotype\\")
 				}
 			default:
-				return MakeArgError(ps, 1, []env.Type{env.TableType}, "autotype")
+				return MakeArgError(ps, 1, []env.Type{env.TableType}, "autotype\\")
 			}
 		},
 	},
@@ -3248,6 +3285,47 @@ func AddIndexes(ps *env.ProgramState, s *env.Table, columns []env.Word) env.Obje
 		}
 	}
 	return nil
+}
+
+func rankedTableRows(ps *env.ProgramState, table, column, count env.Object, desc bool, name string) env.Object {
+	t, ok := table.(env.Table)
+	if !ok {
+		return MakeArgError(ps, 1, []env.Type{env.TableType}, name)
+	}
+	var col string
+	switch c := column.(type) {
+	case env.Word:
+		col = ps.Idx.GetWord(c.Index)
+	case env.String:
+		col = c.Value
+	default:
+		return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType}, name)
+	}
+	n, ok := count.(env.Integer)
+	if !ok {
+		return MakeArgError(ps, 3, []env.Type{env.IntegerType}, name)
+	}
+	if !slices.Contains(t.Cols, col) {
+		return MakeBuiltinError(ps, fmt.Sprintf("column %q not found", col), name)
+	}
+	sorted := env.NewTable(t.Cols)
+	sorted.Rows = slices.Clone(t.Rows)
+	if desc {
+		SortByColumnDesc(ps, sorted, col)
+	} else {
+		SortByColumn(ps, sorted, col)
+	}
+	limit := n.Value
+	size := int64(len(sorted.Rows))
+	if limit < 0 {
+		limit += size
+	}
+	if limit < 0 {
+		limit = 0
+	} else if limit > size {
+		limit = size
+	}
+	return tableFromRows(*sorted, sorted.Rows[:limit])
 }
 
 func SortByColumn(ps *env.ProgramState, s *env.Table, name string) {

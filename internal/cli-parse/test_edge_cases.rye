@@ -57,13 +57,13 @@ assert\display "unknown subcommand" {
 
 ; ### Edge cases with empty inputs
 assert\display "empty args with optionals only" {
-	result: parse-args { } { -v|verbose flag -o|output string optional "default" }
-	result -> "verbose"
+	result1: parse-args { } { -v|verbose flag -o|output string optional "default" }
+	result1 -> "verbose"
 } false
 
 assert\display "empty args with defaults" {
-	result: parse-args { } { -n|count integer optional 10 }
-	result -> "count"  
+	result2: parse-args { } { -n|count integer optional 10 }
+	result2 -> "count"  
 } 10
 
 ; ### Complex validation scenarios
@@ -78,10 +78,10 @@ assert\display "multiple validation failures" {
 
 ; ### List with validation
 assert\display "list item validation - all valid" {
-	result: parse-args { -p 8080 -p 9000 } {
+	result3: parse-args { -p 8080 -p 9000 } {
 		-p|ports integer list check { >= 1024 } "must be >= 1024"
 	}
-	length? result -> "ports"
+	length? result3 -> "ports"
 } 2
 
 assert\display "list item validation - one invalid" {
@@ -94,13 +94,13 @@ assert\display "list item validation - one invalid" {
 
 ; ### Help flag handling (meta test)
 assert\display "help flag detection pattern" {
-	args: { --help }
-	contains\flag args -h|help
+	args1: { --help }
+	contains\flag args1 -h|help
 } true
 
 assert\display "help flag with other args" {
-	args: { init --help --force }
-	contains\flag args -h|help
+	args2: { init --help --force }
+	contains\flag args2 -h|help
 } true
 
 print ""

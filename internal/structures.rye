@@ -607,10 +607,10 @@ section "Table related functions"
 	mold\nowrap ?to-table
 	{ { block } }
 	{
-		equal { table { "a" "b" } { "aa" "2" "bb" "4" } |autotype 1.0     }  table { "a" "b" } { "aa" 2   "bb" 4 }
-		equal { table { "a" "b" } { "aa" "2.1" "bb" "4.3" } |autotype 1.0 }  table { "a" "b" } { "aa" 2.1 "bb" 4.3 }
-		equal { table { "a" "b" } { "aa" 2.1 "bb" "4.3" } |autotype 1.0 }  table { "a" "b" } { "aa" 2.1 "bb" 4.3 }
-		equal { table { "a" "b" } { "aa" "2" "bb" 4 } |autotype 1.0 }  table { "a" "b" } { "aa" 2 "bb" 4 }
+		equal { table { "a" "b" } { "aa" "2" "bb" "4" } |autotype     }  table { "a" "b" } { "aa" 2   "bb" 4 }
+		equal { table { "a" "b" } { "aa" "2.1" "bb" "4.3" } |autotype }  table { "a" "b" } { "aa" 2.1 "bb" 4.3 }
+		equal { table { "a" "b" } { "aa" 2.1 "bb" "4.3" } |autotype }  table { "a" "b" } { "aa" 2.1 "bb" 4.3 }
+		equal { table { "a" "b" } { "aa" "2" "bb" 4 } |autotype }  table { "a" "b" } { "aa" 2 "bb" 4 }
 	}
 	
 	group "to-table"
