@@ -11,7 +11,6 @@
 
 ## What is Rye?
 
-
 Rye is programming and **interaction language**. You use it not just to program, but to interact with computers live, via rich console and other approaches.
 
 Rye is a high-level, dynamic programming language inspired by Rebol, Factor, Linux shells, and Go. It features a Go-based interpreter and interactive console, making it an excellent scripting companion for Go programs. Rye can also be embedded into Go applications as a scripting or configuration language.
@@ -28,7 +27,6 @@ Key characteristics:
 **Status**: Beta - Core language design is stable, focus is on improving runtime, documentation, and usability.
 
 ## Quick Examples
-
 
 ```red
 print "Hello World"
@@ -177,6 +175,7 @@ Thanks to @kseistrup for Arch package and @stefanb for Homebrew.
 ## Extensions and Related Projects
 
 - **[Rye-fyne](https://github.com/refaktor/rye-fyne)** - GUI toolkit binding
+- **[Rye-GIO](https://github.com/refaktor/rye-gio)** - GUI toolkit binding 
 - **[Rye-GOUI](https://github.com/refaktor/rye-goui)** - GUI toolkit binding
 - **[Rye-go-gui](https://github.com/refaktor/rye-go-gui)** - GUI toolkit binding
 - **[Rye-ebitengine](https://github.com/refaktor/rye-ebitengine)** - 2D game engine binding (WIP)
