@@ -8667,29 +8667,6 @@ section "Filtering" "Select, reject, or fill rows based on column values." {
 	}
 
 	group "where-between"
-	"Returns table of rows where specific colum is between given values."
-	{
-		argsn 4
-		argtypes {
-			1 [ Table ]
-			2 [ Word String ]
-		}
-		arg `sheet`
-		arg `column`
-		arg `lower-limit`
-		arg `upper-limit`
-		returns `new Table containing rows whose column is between the limits (exclusive).`
-	}
-
-	{
-		equal { table { 'a } { 1 2 3 2 } |where-between 'a 1 3 |length? } 2
-	}
-
-	{
-		"filtering for folks in their 20s\nsheet: table { \"name\" \"age\" } { \"Enno\" 30 \"Enya\" 25 \"Enid\" 40 \"Bob\" 19 \"Bill\" 45 \"Benn\" 29 }\nsheet .where-between 'age 19 30"
-	}
-
-	group "where-between\\inclusive"
 	"Returns table of rows where specific colum is between given values (inclusive)."
 	{
 		argsn 4
@@ -8701,11 +8678,34 @@ section "Filtering" "Select, reject, or fill rows based on column values." {
 		arg `column`
 		arg `lower-limit`
 		arg `upper-limit`
-		returns `new Table containing rows whose column is within the inclusive limits.`
+		returns `new Table containing rows whose column is between the limits (inclusive).`
 	}
 
 	{
-		equal { table { 'a } { 1 2 3 2 5 } |where-between\inclusive 'a 2 3 |length? } 3
+		equal { table { 'a } { 1 2 3 2 } |where-between 'a 1 3 |length? } 4
+	}
+
+	{
+		"filtering for folks in their 20s\nsheet: table { \"name\" \"age\" } { \"Enno\" 30 \"Enya\" 25 \"Enid\" 40 \"Bob\" 19 \"Bill\" 45 \"Benn\" 29 }\nsheet .where-between 'age 19 30"
+	}
+
+	group "where-between\\exclusive"
+	"Returns table of rows where specific colum is between given values (exclusive)."
+	{
+		argsn 4
+		argtypes {
+			1 [ Table ]
+			2 [ Word String ]
+		}
+		arg `sheet`
+		arg `column`
+		arg `lower-limit`
+		arg `upper-limit`
+		returns `new Table containing rows whose column is within the exclusive limits.`
+	}
+
+	{
+		equal { table { 'a } { 1 2 3 2 5 } |where-between\exclusive 'a 1 4 |length? } 3
 	}
 
 	{

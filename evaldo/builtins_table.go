@@ -754,12 +754,12 @@ var Builtins_table = map[string]*env.Builtin{
 		},
 	},
 	// Returns a spreadhsheet of rows where the given column is between the given
-	// values, non-inclusive.
+	// values, inclusive.
 	// Example: filtering for folks in their 20s
 	//  sheet: table { "name" "age" } { "Enno" 30 "Enya" 25 "Enid" 40 "Bob" 19 "Bill" 45 "Benn" 29 }
 	//  sheet .where-between 'age 19 30
 	// Tests:
-	//  equal { table { 'a } { 1 2 3 2 } |where-between 'a 1 3 |length? } 2
+	//  equal { table { 'a } { 1 2 3 2 } |where-between 'a 1 3 |length? } 4
 	// Args:
 	// * sheet
 	// * column
@@ -767,11 +767,11 @@ var Builtins_table = map[string]*env.Builtin{
 	// * upper-limit
 	// Tags: #filter #table
 	// Returns:
-	// * new Table containing rows whose column is between the limits (exclusive).
+	// * new Table containing rows whose column is between the limits (inclusive).
 	"where-between": {
 		Effect: env.EffNone,
 		Argsn:  4,
-		Doc:    "Returns table of rows where specific colum is between given values.",
+		Doc:    "Returns table of rows where specific colum is between given values (inclusive).",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) (res env.Object) {
 			var spr *env.Table
 			switch sheet := arg0.(type) {
@@ -784,9 +784,9 @@ var Builtins_table = map[string]*env.Builtin{
 			}
 			switch col := arg1.(type) {
 			case env.Word:
-				return WhereBetween(ps, spr, ps.Idx.GetWord(col.Index), arg2, arg3, false)
+				return WhereBetween(ps, spr, ps.Idx.GetWord(col.Index), arg2, arg3, true)
 			case env.String:
-				return WhereBetween(ps, spr, col.Value, arg2, arg3, false)
+				return WhereBetween(ps, spr, col.Value, arg2, arg3, true)
 			default:
 				return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType}, "where-between")
 			}
@@ -794,9 +794,9 @@ var Builtins_table = map[string]*env.Builtin{
 	},
 
 	// Returns a spreadhsheet of rows where the given column is between the given
-	// values, inclusive.
+	// values, exclusive.
 	// Tests:
-	//  equal { table { 'a } { 1 2 3 2 5 } |where-between\inclusive 'a 2 3 |length? } 3
+	//  equal { table { 'a } { 1 2 3 2 5 } |where-between\exclusive 'a 1 4 |length? } 3
 	// Args:
 	// * sheet
 	// * column
@@ -804,11 +804,11 @@ var Builtins_table = map[string]*env.Builtin{
 	// * upper-limit
 	// Tags: #filter #table
 	// Returns:
-	// * new Table containing rows whose column is within the inclusive limits.
-	"where-between\\inclusive": {
+	// * new Table containing rows whose column is within the exclusive limits.
+	"where-between\\exclusive": {
 		Effect: env.EffNone,
 		Argsn:  4,
-		Doc:    "Returns table of rows where specific colum is between given values (inclusive).",
+		Doc:    "Returns table of rows where specific colum is between given values (exclusive).",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) (res env.Object) {
 			var spr *env.Table
 			switch sheet := arg0.(type) {
@@ -817,15 +817,15 @@ var Builtins_table = map[string]*env.Builtin{
 			case *env.Table:
 				spr = sheet
 			default:
-				return MakeArgError(ps, 1, []env.Type{env.TableType}, "where-between\\inclusive")
+				return MakeArgError(ps, 1, []env.Type{env.TableType}, "where-between\\exclusive")
 			}
 			switch col := arg1.(type) {
 			case env.Word:
-				return WhereBetween(ps, spr, ps.Idx.GetWord(col.Index), arg2, arg3, true)
+				return WhereBetween(ps, spr, ps.Idx.GetWord(col.Index), arg2, arg3, false)
 			case env.String:
-				return WhereBetween(ps, spr, col.Value, arg2, arg3, true)
+				return WhereBetween(ps, spr, col.Value, arg2, arg3, false)
 			default:
-				return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType}, "where-between\\inclusive")
+				return MakeArgError(ps, 2, []env.Type{env.WordType, env.StringType}, "where-between\\exclusive")
 			}
 		},
 	},
