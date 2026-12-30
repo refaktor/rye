@@ -8548,18 +8548,19 @@ section "Constructors" "Create tables from column names and row values." {
 			2 [ Block ]
 		}
 		arg `collection - collection of values (block, list, ...) to build rows from`
-		arg `columns - block of alternating column names and comma-separated expressions; each expression is evaluated with the item injected`
+		arg `columns - block of column names (setwords) followed by expressions; each expression is evaluated with the item injected`
 		returns `new Table with one column per name and one row per collection item`
 	}
 
 	{
-		equal { range 1 3 |table\by { 'plus10 + 10 , 'plus100 + 100 } |column? "plus10" } { 11 12 13 }
-		equal { range 1 3 |table\by { 'plus10 + 10 , 'plus100 + 100 } |column? "plus100" } { 101 102 103 }
-		equal { list { 1 2 } |table\by { 'a * 2 , 'b + 5 } |header? } list { "a" "b" }
+		equal { range 1 3 |table\by { plus10: + 10 , plus100: + 100 } |column? "plus10" } { 11 12 13 }
+		equal { range 1 3 |table\by { plus10: + 10 , plus100: + 100 } |column? "plus100" } { 101 102 103 }
+		equal { list { 1 2 } |table\by { a: * 2 , b: + 5 } |header? } list { "a" "b" }
+		equal { range 1 3 |table\by { plus10: + 10 plus100: + 100 } |column? "plus100" } { 101 102 103 }
 	}
 
 	{
-		"files |table\\by { 'ext .Ext? , 'bytes .os/file-size }"
+		"files |table\\by { ext: .Ext? , bytes: .os/file-size }"
 	}
 
 	group "to-table"

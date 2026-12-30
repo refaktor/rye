@@ -147,16 +147,17 @@ var Builtins_table = map[string]*env.Builtin{
 		},
 	},
 	// Tests:
-	//  equal { range 1 3 |table\by { 'plus10 + 10 , 'plus100 + 100 } |column? "plus10" } { 11 12 13 }
-	//  equal { range 1 3 |table\by { 'plus10 + 10 , 'plus100 + 100 } |column? "plus100" } { 101 102 103 }
-	//  equal { list { 1 2 } |table\by { 'a * 2 , 'b + 5 } |header? } list { "a" "b" }
+	//  equal { range 1 3 |table\by { plus10: + 10 , plus100: + 100 } |column? "plus10" } { 11 12 13 }
+	//  equal { range 1 3 |table\by { plus10: + 10 , plus100: + 100 } |column? "plus100" } { 101 102 103 }
+	//  equal { list { 1 2 } |table\by { a: * 2 , b: + 5 } |header? } list { "a" "b" }
+	//  equal { range 1 3 |table\by { plus10: + 10 plus100: + 100 } |column? "plus100" } { 101 102 103 }
 	// Args:
 	//  * collection - collection of values (block, list, ...) to build rows from
-	//  * columns - block of alternating column names and comma-separated expressions; each expression is evaluated with the item injected
+	//  * columns - block of column names (setwords) followed by expressions; each expression is evaluated with the item injected
 	// Returns:
 	//  * new Table with one column per name and one row per collection item
 	// Example:
-	//  files |table\by { 'ext .Ext? , 'bytes .os/file-size }
+	//  files |table\by { ext: .Ext? , bytes: .os/file-size }
 	"table\\by": {
 		Effect: env.EffIO,
 		Argsn:  2,
@@ -178,20 +179,19 @@ var Builtins_table = map[string]*env.Builtin{
 				switch k := key.(type) {
 				case env.String:
 					return k.Value, nil
-				case env.Tagword:
-					return ps.Idx.GetWord(k.Index), nil
 				case env.Word:
 					return ps.Idx.GetWord(k.Index), nil
 				case env.Setword:
 					return ps.Idx.GetWord(k.Index), nil
 				default:
-					return "", MakeBuiltinError(ps, fmt.Sprintf("invalid column name %s; column names must be strings, tagwords, words, or setwords", key.Inspect(*ps.Idx)), "table\\by")
+					return "", MakeBuiltinError(ps, fmt.Sprintf("invalid column name %s; column names must be setwords, words, or strings", key.Inspect(*ps.Idx)), "table\\by")
 				}
 			}
 
 			resolveBuiltinsInBlock(ps, &spec)
 
-			// Column names are the first token of the block and the first token after each top-level comma.
+			// Column names are the first token of each column; columns start at top-level
+			// setwords or after a top-level comma.
 			cols := make([]string, 0)
 			for i := 0; i < spec.Series.Len(); {
 				keyStr, keyErr := parseKey(spec.Series.Get(i))
@@ -203,6 +203,9 @@ var Builtins_table = map[string]*env.Builtin{
 				for i < spec.Series.Len() {
 					if _, isComma := spec.Series.Get(i).(env.Comma); isComma {
 						i++
+						break
+					}
+					if _, isSetword := spec.Series.Get(i).(env.Setword); isSetword {
 						break
 					}
 					i++
@@ -220,7 +223,6 @@ var Builtins_table = map[string]*env.Builtin{
 				ps.Ser.Reset()
 				row := make([]any, len(cols))
 				colIdx := 0
-				injnow := true
 				for ps.Ser.Pos() < ps.Ser.Len() {
 					key := ps.Ser.Pop()
 					keyStr, keyErr := parseKey(key)
@@ -233,7 +235,7 @@ var Builtins_table = map[string]*env.Builtin{
 					if cols[colIdx] != keyStr {
 						return MakeBuiltinError(ps, fmt.Sprintf("column name %q does not match expected %q", keyStr, cols[colIdx]), "table\\by")
 					}
-					injnow = EvalExpressionInj(ps, item, injnow)
+					injnow := EvalExpressionInj(ps, item, true)
 					if ps.ReturnFlag || ps.ErrorFlag || ps.FailureFlag {
 						return ps.Res
 					}
