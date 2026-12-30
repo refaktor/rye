@@ -924,7 +924,7 @@ var builtins_string = map[string]*env.Builtin{
 	// equal { join { "Mary" "Anne" } } "MaryAnne"
 	// equal { join { "Spot" "Fido" "Rex" } } "SpotFidoRex"
 	// equal { join { 1 2 3 } } "123"
-	// equal { join { 1.5 2.25 3.0 } } "1.5000002.2500003.000000"
+	// equal { join { 1.5 2.25 3.0 } } "1.52.253.0"
 	// equal { join { https://example.com/ "path" } |type? } 'uri
 	// equal { join { } } ""
 	// Args:
@@ -958,7 +958,7 @@ var builtins_string = map[string]*env.Builtin{
 					case *env.Integer:
 						str.WriteString(strconv.FormatInt(it.Value, 10))
 					case float64:
-						str.WriteString(strconv.FormatFloat(it, 'f', 6, 64))
+						str.WriteString(env.FormatDecimal(it))
 					case env.Decimal:
 						str.WriteString(it.Print(*ps.Idx))
 					case *env.Decimal:
@@ -1033,7 +1033,7 @@ var builtins_string = map[string]*env.Builtin{
 	// equal { join\with { "Mary" "Anne" } " " } "Mary Anne"
 	// equal { join\with { "Spot" "Fido" "Rex" } "/" } "Spot/Fido/Rex"
 	// equal { join\with { 1 2 3 } "-" } "1-2-3"
-	// equal { join\with { 1.5 2.25 3.0 } "-" } "1.500000-2.250000-3.000000"
+	// equal { join\with { 1.5 2.25 3.0 } "-" } "1.5-2.25-3.0"
 	// Args:
 	// * collection: Block or list of strings, integers or decimals to join
 	// * delimiter: String to insert between each value

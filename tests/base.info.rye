@@ -220,6 +220,50 @@ section "Boolean" "Functions that work with true and false values." {
 }
 }
 section "evaldo/builtins_numbers.go" "Integer arithmetic, sign checks, random numbers, and numeric predicates." {
+section "Default" "" {
+	group "convert\\unit"
+	"Converts between data (b, kb, mb, gb, tb, kib, mib, gib, tib), length (mm, cm, m, km), time (ms, sec, min, hr, day, week), or generic metric scales (unit, kilo, mega, giga, tera, milli, micro, nano, pico). Returns a decimal. Data units are bytes; kb is 1000 bytes and kib is 1024 bytes."
+	{
+		argsn 3
+		pure
+		arg `value: Integer or decimal amount.`
+		arg `from: Source unit word.`
+		arg `to: Destination unit word in the same family.`
+		returns `the converted amount as a decimal.`
+	}
+
+	{
+		equal { 100000 .convert\unit 'b 'kb } 100.0
+		equal { 1536 .convert\unit 'b 'kib } 1.5
+		equal { 2500 .convert\unit 'm 'km } 2.5
+		equal { 90 .convert\unit 'min 'hr } 1.5
+		equal { 100000 .convert\unit 'unit 'kilo } 100.0
+	}
+
+	{
+	}
+
+	group "convert\\unit\\format"
+	"Converts units like convert\\unit and returns a string with two decimal places and the destination unit label."
+	{
+		argsn 3
+		pure
+		arg `value: Integer or decimal amount.`
+		arg `from: Source unit word.`
+		arg `to: Destination unit word in the same family.`
+		returns `the converted value formatted to two decimal places followed by the destination unit label.`
+	}
+
+	{
+		equal { 100000 .convert\unit\format 'b 'kb } "100.00 kB"
+		equal { 90 .convert\unit\format 'min 'hr } "1.50 h"
+	}
+
+	{
+	}
+
+}
+
 section "Numbers" "Integer arithmetic, sign checks, random numbers, and numeric predicates." {
 	group "inc"
 	"Increments an integer value by 1."
@@ -1479,7 +1523,7 @@ section "Strings" "Creating, inspecting, transforming, and splitting strings." {
 		equal { join { "Mary" "Anne" } } "MaryAnne"
 		equal { join { "Spot" "Fido" "Rex" } } "SpotFidoRex"
 		equal { join { 1 2 3 } } "123"
-		equal { join { 1.5 2.25 3.0 } } "1.5000002.2500003.000000"
+		equal { join { 1.5 2.25 3.0 } } "1.52.253.0"
 		equal { join { https://example.com/ "path" } |type? } 'uri
 		equal { join { } } ""
 	}
@@ -1505,7 +1549,7 @@ section "Strings" "Creating, inspecting, transforming, and splitting strings." {
 		equal { join\with { "Mary" "Anne" } " " } "Mary Anne"
 		equal { join\with { "Spot" "Fido" "Rex" } "/" } "Spot/Fido/Rex"
 		equal { join\with { 1 2 3 } "-" } "1-2-3"
-		equal { join\with { 1.5 2.25 3.0 } "-" } "1.500000-2.250000-3.000000"
+		equal { join\with { 1.5 2.25 3.0 } "-" } "1.5-2.25-3.0"
 	}
 
 	{
@@ -1533,6 +1577,26 @@ section "Strings" "Creating, inspecting, transforming, and splitting strings." {
 		equal { split "a1b22c" regex "[0-9]+" } { "a" "b" "c" }
 		equal { split "a,b;c" regex "[,;]" } { "a" "b" "c" }
 		equal { split "abc" regex "[0-9]+" } { "abc" }
+	}
+
+	{
+	}
+
+	group "lines"
+	"Splits a string on LF, CR, or CRLF into a block of strings, preserving empty lines."
+	{
+		argsn 1
+		pure
+		argtypes {
+			1 [ String ]
+		}
+		arg `string: String to split into lines`
+		returns `a block of strings, including empty lines`
+	}
+
+	{
+		equal { "a\nb\rc\r\n\n" |lines } { "a" "b" "c" "" "" }
+		equal { "" |lines } { "" }
 	}
 
 	{
@@ -2547,6 +2611,50 @@ section "Collections" "Working with blocks, lists, dicts, sets, and other collec
 		equal { rest\from matrix { 3 2 } { 1.0 2.0 3.0 4.0 5.0 6.0 } 1 |rows? } 2
 		equal { rest\from table { 'a 'b } { 1 2 3 4 } 1 } table { 'a 'b } { 3 4 }
 		error { rest\from table { 'a } { 1 } 1 }
+	}
+
+	{
+	}
+
+	group "before"
+	"Returns the portion of a string or series before the first occurrence of a separator."
+	{
+		argsn 2
+		pure
+		arg `series: String, secret, block, list, bytes, vector, matrix, or table to search`
+		arg `separator: Value or substring marking the split point`
+		returns `the part of the series before the first occurrence of the separator (the whole series if not found)`
+	}
+
+	{
+		equal { "asd#sad" .before "#" } "asd"
+		equal { "one::two::three" .before "::" } "one"
+		equal { "asd#sad" .before "-" } "asd#sad"
+		equal { { 1 2 3 4 } .before 3 } { 1 2 }
+		equal { list { 1 2 3 4 } .before 3 } list { 1 2 }
+		equal { "aé😀b" .before "😀" } "aé"
+	}
+
+	{
+	}
+
+	group "after"
+	"Returns the portion of a string or series after the first occurrence of a separator."
+	{
+		argsn 2
+		pure
+		arg `series: String, secret, block, list, bytes, vector, matrix, or table to search`
+		arg `separator: Value or substring marking the split point`
+		returns `the part of the series after the first occurrence of the separator (empty series if not found)`
+	}
+
+	{
+		equal { "asd#sad" .after "#" } "sad"
+		equal { "one::two::three" .after "::" } "two::three"
+		equal { "asd#sad" .after "-" } ""
+		equal { { 1 2 3 4 } .after 3 } { 4 }
+		equal { list { 1 2 3 4 } .after 3 } list { 4 }
+		equal { "aé😀b" .after "😀" } "b"
 	}
 
 	{
@@ -7203,6 +7311,35 @@ section "Combinators" "Functions that combine other functions or control executi
 }
 }
 section "evaldo/builtins_printing_not.go" "Functions for displaying and formatting values" {
+section "Default" "" {
+	group "print\\rich"
+	"Prints Markdown with terminal styling and returns the original string. Redirected output and NO_COLOR omit styles. Builds without Markdown print the source text instead."
+	{
+		argsn 1
+	}
+
+	{
+	}
+
+	{
+		"\"## Status\\n\\n**Ready** — [Docs](https://example.org)\" |print\\rich"
+	}
+
+	group "print\\color"
+	"Prints a value in a named foreground color on a terminal, then returns the value. Colors: black, red, green, yellow, blue, magenta, cyan, white, default."
+	{
+		argsn 2
+	}
+
+	{
+	}
+
+	{
+		"\"All checks passed\" .print\\color 'green"
+	}
+
+}
+
 section "Printing" "Functions for displaying and formatting values" {
 	group "prns"
 	"Prints a value followed by a space, returning the input value."
@@ -9286,7 +9423,26 @@ section "Miscellaneous" "Ordering, indexing, joining, and type inference for tab
 	}
 
 	group "autotype"
-	"Takes a table and tries to determine and change the types of columns."
+	"Infers table column types, requiring all values in a column to convert."
+	{
+		argsn 1
+		argtypes {
+			1 [ Table ]
+		}
+		arg `sheet: Table whose column types should be inferred.`
+		returns `the updated table with inferred column types.`
+	}
+
+	{
+		equal { table { "age" } { 123 29 19 }
+		|autotype |types? } { integer }
+	}
+
+	{
+	}
+
+	group "autotype\\"
+	"Infers table column types using the specified decimal conversion threshold."
 	{
 		argsn 2
 		argtypes {
@@ -9299,8 +9455,8 @@ section "Miscellaneous" "Ordering, indexing, joining, and type inference for tab
 	}
 
 	{
-		equal { table { "age" } { 123 29 19 }
-		|autotype |types? } { integer }
+		equal { table { "age" } { "123" "29" "19" }
+		|autotype\ 1.0 |types? } { integer }
 	}
 
 	{
