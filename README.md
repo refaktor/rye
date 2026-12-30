@@ -28,7 +28,6 @@ Key characteristics:
 
 ## Quick Examples
 
-
 ```red
 print "Hello World"
 
@@ -176,6 +175,7 @@ Thanks to @kseistrup for Arch package and @stefanb for Homebrew.
 ## Extensions and Related Projects
 
 - **[Rye-fyne](https://github.com/refaktor/rye-fyne)** - GUI toolkit binding
+- **[Rye-GIO](https://github.com/refaktor/rye-gio)** - GUI toolkit binding 
 - **[Rye-GOUI](https://github.com/refaktor/rye-goui)** - GUI toolkit binding
 - **[Rye-go-gui](https://github.com/refaktor/rye-go-gui)** - GUI toolkit binding
 - **[Rye-ebitengine](https://github.com/refaktor/rye-ebitengine)** - 2D game engine binding (WIP)
