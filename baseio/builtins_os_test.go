@@ -272,3 +272,43 @@ func TestFinderAdditionalFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestMkdirAcceptsStringPath(t *testing.T) {
+	ps := env.NewProgramStateOLD(*env.NewTSeries(nil), env.NewIdxs())
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "created")
+
+	// mkdir (single level) should accept a plain string path.
+	res := Builtins_os["mkdir"].Fn(ps, *env.NewString(sub), nil, nil, nil, nil)
+	if ps.FailureFlag || ps.ErrorFlag {
+		t.Fatalf("mkdir(string) failed: %#v", res)
+	}
+	if info, err := os.Stat(sub); err != nil || !info.IsDir() {
+		t.Fatalf("expected directory %q to exist, stat err=%v", sub, err)
+	}
+}
+
+func TestMkdirAllRecursive(t *testing.T) {
+	ps := env.NewProgramStateOLD(*env.NewTSeries(nil), env.NewIdxs())
+	dir := t.TempDir()
+	deep := filepath.Join(dir, "a", "b", "c")
+
+	res := Builtins_os["mkdir-all"].Fn(ps, *env.NewString(deep), nil, nil, nil, nil)
+	if ps.FailureFlag || ps.ErrorFlag {
+		t.Fatalf("mkdir-all(string) failed: %#v", res)
+	}
+	if info, err := os.Stat(deep); err != nil || !info.IsDir() {
+		t.Fatalf("expected directory %q to exist, stat err=%v", deep, err)
+	}
+
+	// It must also accept a file URI.
+	uriDir := filepath.Join(dir, "u", "v")
+	ps.FailureFlag = false
+	res = Builtins_os["mkdir-all"].Fn(ps, *env.NewUri1(ps.Idx, "file://"+uriDir), nil, nil, nil, nil)
+	if ps.FailureFlag || ps.ErrorFlag {
+		t.Fatalf("mkdir-all(uri) failed: %#v", res)
+	}
+	if info, err := os.Stat(uriDir); err != nil || !info.IsDir() {
+		t.Fatalf("expected directory %q to exist, stat err=%v", uriDir, err)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Context represents a unified interface for all context types (RyeCtx, PersistentCtx, etc.)
@@ -1123,6 +1124,8 @@ type ProgramState struct {
 	MaxCallDepth   int                  // 0 = unlimited; if > 0 function calls exceeding this depth return an error
 	MaxOps         int64                // 0 = unlimited; if > 0 expression evaluations exceeding this count return an error
 	OpsCount       int64                // number of expression evaluations performed so far
+	Deadline       int64                // UnixNano execution deadline; 0 = unlimited, -1 = already expired
+	DeadlineTick   uint32               // counter so time.Now() is sampled every 256 checks
 	GetHistoryLast func(n int) []string // function to get last N history lines from REPL
 }
 
@@ -1381,4 +1384,27 @@ func (s *EyrStack) Peek(es *ProgramState, offset int) Object {
 	}
 	x := s.D[s.I-1-offset]
 	return x
+}
+
+// CheckDeadline returns true if the ProgramState execution deadline has been exceeded.
+// When Deadline == 0 (default), this is a single branch. When active, time.Now() is
+// sampled every 256 checks to keep overhead negligible; once expired, Deadline is set
+// to -1 so subsequent checks trip immediately without calling time.Now()
+// This is used for karantan server, but can be helpful also for other "production" setups
+// when we have to be very defensive about what is going on.
+func (ps *ProgramState) CheckDeadline() bool {
+	if ps.Deadline == 0 {
+		return false
+	}
+	if ps.Deadline < 0 {
+		return true
+	}
+	ps.DeadlineTick++
+	if (ps.DeadlineTick & 255) == 0 {
+		if time.Now().UnixNano() > ps.Deadline {
+			ps.Deadline = -1
+			return true
+		}
+	}
+	return false
 }

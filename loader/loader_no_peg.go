@@ -1212,6 +1212,21 @@ func (l *Lexer) readPipeWord() NoPEGToken {
 func (l *Lexer) readTagWord() NoPEGToken {
 	l.readChar() // Skip single quote
 
+	// This is temporary added A single quote followed by single quote ('' ) it curently loads as an empty string,
+	// but it doesn't really makes sense except in some dialects ... but there supporting ' ' for string in general would make sense
+	// but then we would need to find another character for a very common 'lit-word ... I don't have such character right now as it needs to
+	// be a common character that is not yet taken by other meanings and sort of means quoted .. :/ .. .special quotes don't make sense because they
+	// make this common type more dubious to write, as people don't distinguish that well between ` ot ° or ˙ ` ... neither do I
+	if l.ch == '\'' {
+		l.readChar()
+		if !isTokenBoundary(l.ch) {
+			invalidChar := l.ch
+			errMsg := fmt.Sprintf("Missing space after empty string ''. Found '%c' immediately after. Strings must be followed by whitespace.", invalidChar)
+			return l.makeTokenErr(NPEG_TOKEN_ERROR, errMsg, determineLexerError(l.ch))
+		}
+		return l.makeToken(NPEG_TOKEN_STRING, l.input[l.tokenStart:l.pos])
+	}
+
 	// Read the word part
 	for isWordCharacter(l.ch) {
 		l.readChar()

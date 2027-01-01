@@ -6,11 +6,17 @@ package baseio
 // import "C"
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/refaktor/rye/env"
@@ -19,7 +25,6 @@ import (
 	"github.com/gobwas/ws"
 	"github.com/gobwas/ws/wsutil"
 	"github.com/gorilla/sessions"
-	"github.com/jinzhu/copier"
 )
 
 /*
@@ -38,6 +43,33 @@ TODO -- integrate gowabs into this and implement their example first just as han
 	if this all works with resetc exits multiple at the same time then implement the callFunction ... but we need to make a local programstate probably
 
 */
+
+// getServerMux resolves the *http.ServeMux owned by a Go-server native object.
+// It prevents falling back process-global DefaultServeMux: a wrong argument or
+// non-mux handler returns an error instead of silently leaking routes. Part of improvemtns for karantan server
+func getServerMux(ps *env.ProgramState, arg env.Object, name string) (*http.ServeMux, env.Object) {
+	nat, ok := arg.(env.Native)
+	if !ok {
+		ps.FailureFlag = true
+		return nil, evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, name)
+	}
+	srv, ok := nat.Value.(*http.Server)
+	if !ok {
+		ps.FailureFlag = true
+		return nil, evaldo.MakeBuiltinError(ps, "Expected Go-server native value.", name)
+	}
+	// if native and correct native (http.Server) then try to get Handler or create new Sever Multiplexer
+	if srv.Handler == nil {
+		srv.Handler = http.NewServeMux()
+	}
+	// check also this for correct type
+	mux, ok := srv.Handler.(*http.ServeMux)
+	if !ok {
+		ps.FailureFlag = true
+		return nil, evaldo.MakeBuiltinError(ps, "Server handler is not an http.ServeMux.", name)
+	}
+	return mux, nil
+}
 
 var Builtins_http = map[string]*env.Builtin{
 
@@ -62,8 +94,10 @@ var Builtins_http = map[string]*env.Builtin{
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch addr := arg0.(type) {
 			case env.String:
-				// Create HTTP server with 10-second read header timeout for security
-				server := &http.Server{Addr: addr.Value, ReadHeaderTimeout: 10 * time.Second}
+				// Create HTTP server with 10-second read header timeout for more secure default
+				// TODO - we need to rename Go-server to http-server next
+				mux := http.NewServeMux()
+				server := &http.Server{Addr: addr.Value, Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 				return *env.NewNative(ps.Idx, server, "Go-server")
 			default:
 				ps.FailureFlag = true
@@ -88,13 +122,115 @@ var Builtins_http = map[string]*env.Builtin{
 			case env.Native:
 				// ListenAndServe blocks until the server stops or encounters an error
 				err := server.Value.(*http.Server).ListenAndServe()
-				if err != nil {
+				if err != nil && !errors.Is(err, http.ErrServerClosed) {
 					return evaldo.MakeError(ps, err.Error())
 				}
 				return arg0
 			default:
 				ps.FailureFlag = true
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server//Serve")
+			}
+		},
+	},
+
+	// Better option for production use
+	"Go-server//Serve\\graceful": {
+		Effect: env.EffIO,
+		Argsn:  2,
+		Doc:    "Starts the HTTP server and handles SIGINT/SIGTERM with graceful shutdown, waiting up to timeoutSecs for in-flight requests to finish.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			srvNat, ok := arg0.(env.Native)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server//Serve\\graceful")
+			}
+			secObj, ok := arg1.(env.Integer)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 2, []env.Type{env.IntegerType}, "Go-server//Serve\\graceful")
+			}
+			srv := srvNat.Value.(*http.Server)
+			// TODO -- also hanlde if this is not correct Native Type
+			// create chanel for OS signals
+			sigCh := make(chan os.Signal, 2)
+			// connect to SIGTERM
+			signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+			defer signal.Stop(sigCh)
+
+			// create channel for errors
+			errCh := make(chan error, 1)
+			// run listen and serve in goroutine and send error back via error chan
+			go func() {
+				errCh <- srv.ListenAndServe()
+			}()
+
+			// select on error and signal channels
+			select {
+			// if error return with the error
+			case err := <-errCh:
+				if err != nil && !errors.Is(err, http.ErrServerClosed) {
+					return evaldo.MakeError(ps, err.Error())
+				}
+				return arg0
+			// if SIGTERM
+			case sig := <-sigCh:
+				fmt.Fprintf(os.Stderr, "[http] received %v, shutting down gracefully...\n", sig)
+				timeout := time.Duration(secObj.Value) * time.Second
+				if timeout <= 0 {
+					timeout = 10 * time.Second
+				}
+				// create context with timeout
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
+				defer cancel()
+				// shut it down, with given timeout context
+				if err := srv.Shutdown(ctx); err != nil {
+					fmt.Fprintf(os.Stderr, "[http] graceful shutdown error: %v\n", err)
+					_ = srv.Close()
+				}
+				<-errCh
+				return arg0
+			}
+		},
+	},
+
+	"Go-server//Shutdown": {
+		Effect: env.EffIO,
+		Argsn:  1,
+		Doc:    "Gracefully shuts down the HTTP server, waiting up to 5 seconds for in-flight requests to finish before closing listeners.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch server := arg0.(type) {
+			case env.Native:
+				// create context with timeout
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				// shut it down fracefully with that timeout context
+				err := server.Value.(*http.Server).Shutdown(ctx)
+				if err != nil {
+					return evaldo.MakeError(ps, err.Error())
+				}
+				return arg0
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server//Shutdown")
+			}
+		},
+	},
+
+	"Go-server//Close": {
+		Effect: env.EffIO,
+		Argsn:  1,
+		Doc:    "Immediately closes the HTTP server and all active connections without waiting for in-flight requests.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch server := arg0.(type) {
+			case env.Native:
+				err := server.Value.(*http.Server).Close()
+				if err != nil {
+					return evaldo.MakeError(ps, err.Error())
+				}
+				return arg0
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server//Close")
 			}
 		},
 	},
@@ -133,61 +269,55 @@ var Builtins_http = map[string]*env.Builtin{
 		Argsn:  3,
 		Doc:    "Registers an HTTP handler for a specific path pattern on the server, accepting string responses, Rye functions, or native Go handlers.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			mux, errObj := getServerMux(ps, arg0, "Go-server//Handle")
+			if errObj != nil {
+				return errObj
+			}
 			switch path := arg1.(type) {
 			case env.String:
 				switch handler := arg2.(type) {
 				case env.String:
 					// Simple string handler - just write the string as response
-					http.HandleFunc(path.Value, func(w http.ResponseWriter, r *http.Request) {
+					mux.HandleFunc(path.Value, func(w http.ResponseWriter, r *http.Request) {
 						fmt.Fprintf(w, "%s", handler.Value)
 					})
 					return arg0
 				case env.Function:
-					// Rye function handler - call with response writer and request
-					http.HandleFunc(path.Value, func(w http.ResponseWriter, r *http.Request) {
-						// Reset program state flags for clean handler execution
-						ps.FailureFlag = false
-						ps.ErrorFlag = false
-						ps.ReturnFlag = false
-						// Create temporary program state to avoid conflicts
-						psTemp := env.ProgramState{}
-						err := copier.Copy(&psTemp, &ps)
-						if err != nil {
-							fmt.Println(err.Error())
-							// TODO return evaldo.MakeError(ps, err.Error())
-						}
-						// Call Rye function with response writer and request objects
-						evaldo.CallFunctionArgs2(handler, ps, *env.NewNative(ps.Idx, w, "Go-server-response-writer"), *env.NewNative(ps.Idx, r, "Go-server-request"), nil)
-						// Check for errors after calling handler and print to server console
-						if ps.FailureFlag || ps.ErrorFlag {
-							fmt.Println("Error in HTTP handler: " + ps.Res.Inspect(*ps.Idx))
+					// Snapshot base ProgramState on owning goroutine; fork per request for concurrency safety
+					basePS := ps.ForkForGoroutine()
+					mux.HandleFunc(path.Value, func(w http.ResponseWriter, r *http.Request) {
+						defer func() {
+							if rec := recover(); rec != nil {
+								fmt.Fprintf(os.Stderr, "Panic in HTTP handler: %v\n", rec)
+								http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+							}
+						}()
+						reqPS := basePS.ForkForGoroutine()
+						evaldo.CallFunctionArgs2(handler, reqPS, *env.NewNative(reqPS.Idx, w, "Go-server-response-writer"), *env.NewNative(reqPS.Idx, r, "Go-server-request"), nil)
+						if reqPS.FailureFlag || reqPS.ErrorFlag {
+							fmt.Fprintf(os.Stderr, "Error in HTTP handler: %s\n", reqPS.Res.Inspect(*reqPS.Idx))
 						}
 					})
 					return arg0
 				case env.CurriedCaller:
-					// Curried caller handler - call with response writer and request
-					http.HandleFunc(path.Value, func(w http.ResponseWriter, r *http.Request) {
-						// Reset program state flags for clean handler execution
-						ps.FailureFlag = false
-						ps.ErrorFlag = false
-						ps.ReturnFlag = false
-						// Create temporary program state to avoid conflicts
-						psTemp := env.ProgramState{}
-						err := copier.Copy(&psTemp, &ps)
-						if err != nil {
-							fmt.Println(err.Error())
-						}
-						// Call curried caller with response writer and request objects
-						evaldo.CallCurriedCallerArgsN(handler, ps, *env.NewNative(ps.Idx, w, "Go-server-response-writer"), *env.NewNative(ps.Idx, r, "Go-server-request"))
-						// Check for errors after calling handler and print to server console
-						if ps.FailureFlag || ps.ErrorFlag {
-							fmt.Println("Error in HTTP handler: " + ps.Res.Inspect(*ps.Idx))
+					basePS := ps.ForkForGoroutine()
+					mux.HandleFunc(path.Value, func(w http.ResponseWriter, r *http.Request) {
+						defer func() {
+							if rec := recover(); rec != nil {
+								fmt.Fprintf(os.Stderr, "Panic in HTTP handler: %v\n", rec)
+								http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+							}
+						}()
+						reqPS := basePS.ForkForGoroutine()
+						evaldo.CallCurriedCallerArgsN(handler, reqPS, *env.NewNative(reqPS.Idx, w, "Go-server-response-writer"), *env.NewNative(reqPS.Idx, r, "Go-server-request"))
+						if reqPS.FailureFlag || reqPS.ErrorFlag {
+							fmt.Fprintf(os.Stderr, "Error in HTTP handler: %s\n", reqPS.Res.Inspect(*reqPS.Idx))
 						}
 					})
 					return arg0
 				case env.Native:
 					// Native Go HTTP handler - use directly
-					http.Handle(path.Value, handler.Value.(http.Handler))
+					mux.Handle(path.Value, handler.Value.(http.Handler))
 					return arg0
 				default:
 					ps.FailureFlag = true
@@ -216,23 +346,149 @@ var Builtins_http = map[string]*env.Builtin{
 	"Go-server-response-writer//Write": {
 		Effect: env.EffOutput,
 		Argsn:  2,
-		Doc:    "Writes string content to the HTTP response body, used within HTTP request handlers to send response data to clients.",
+		Doc:    "Writes string, bytes, or native []byte content to the HTTP response body.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
 			switch path := arg0.(type) {
 			case env.Native:
-				switch handler := arg1.(type) {
+				w := path.Value.(http.ResponseWriter)
+				switch content := arg1.(type) {
 				case env.String:
-					// Write the string content to the HTTP response
-					fmt.Fprintf(path.Value.(http.ResponseWriter), "%s", handler.Value)
+					_, _ = io.WriteString(w, content.Value)
 					return arg0
+				case env.Bytes:
+					_, _ = w.Write(content.Value)
+					return arg0
+				case env.Native:
+					if b, ok := content.Value.([]byte); ok {
+						_, _ = w.Write(b)
+						return arg0
+					}
+					ps.FailureFlag = true
+					return evaldo.MakeBuiltinError(ps, "Expected []byte native value.", "Go-server-response-writer//Write")
 				default:
 					ps.FailureFlag = true
-					return evaldo.MakeArgError(ps, 2, []env.Type{env.StringType}, "Go-server-response-writer//Write")
+					return evaldo.MakeArgError(ps, 2, []env.Type{env.StringType, env.BytesType, env.NativeType}, "Go-server-response-writer//Write")
 				}
 			default:
 				ps.FailureFlag = true
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server-response-writer//Write")
 			}
+		},
+	},
+
+	"Go-server-response-writer//Set-cookie": {
+		Effect: env.EffOutput,
+		Argsn:  2,
+		Doc:    "Sets an HTTP cookie on the response writer from a Dict (name, value, and optional path, max-age, http-only, secure, same-site).",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			wNat, ok := arg0.(env.Native)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server-response-writer//Set-cookie")
+			}
+			d, ok := arg1.(env.Dict)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 2, []env.Type{env.DictType}, "Go-server-response-writer//Set-cookie")
+			}
+			strField := func(k string) string {
+				v, ok := d.Data[k]
+				if !ok {
+					return ""
+				}
+				switch s := v.(type) {
+				case string:
+					return s
+				case env.String:
+					return s.Value
+				}
+				return ""
+			}
+			boolField := func(k string) bool {
+				v, ok := d.Data[k]
+				if !ok {
+					return false
+				}
+				switch b := v.(type) {
+				case bool:
+					return b
+				case env.Boolean:
+					return b.Value
+				case int64:
+					return b != 0
+				case env.Integer:
+					return b.Value != 0
+				}
+				return false
+			}
+			intField := func(k string) (int, bool) {
+				v, ok := d.Data[k]
+				if !ok {
+					return 0, false
+				}
+				switch n := v.(type) {
+				case int64:
+					return int(n), true
+				case int:
+					return n, true
+				case env.Integer:
+					return int(n.Value), true
+				}
+				return 0, false
+			}
+			name := strField("name")
+			if name == "" {
+				ps.FailureFlag = true
+				return evaldo.MakeBuiltinError(ps, "Cookie dict requires non-empty 'name'.", "Go-server-response-writer//Set-cookie")
+			}
+			c := &http.Cookie{
+				Name:     name,
+				Value:    strField("value"),
+				Path:     strField("path"),
+				HttpOnly: boolField("http-only"),
+				Secure:   true,
+			}
+			if c.Path == "" {
+				c.Path = "/"
+			}
+			if ma, ok := intField("max-age"); ok {
+				c.MaxAge = ma
+			}
+			switch strings.ToLower(strField("same-site")) {
+			case "strict":
+				c.SameSite = http.SameSiteStrictMode
+			case "none":
+				c.SameSite = http.SameSiteNoneMode
+			case "lax", "":
+				c.SameSite = http.SameSiteLaxMode
+			}
+			http.SetCookie(wNat.Value.(http.ResponseWriter), c)
+			return arg0
+		},
+	},
+
+	"Go-server-response-writer//Serve-file": {
+		Effect: env.EffIO,
+		Argsn:  3,
+		Doc:    "Serves a local file directly using Go's http.ServeFile (handles Content-Type, Range, and conditional requests).",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			wNat, ok := arg0.(env.Native)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server-response-writer//Serve-file")
+			}
+			rNat, ok := arg1.(env.Native)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 2, []env.Type{env.NativeType}, "Go-server-response-writer//Serve-file")
+			}
+			path, ok := arg2.(env.String)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 3, []env.Type{env.StringType}, "Go-server-response-writer//Serve-file")
+			}
+			http.ServeFile(wNat.Value.(http.ResponseWriter), rNat.Value.(*http.Request), path.Value)
+			return arg0
 		},
 	},
 
@@ -391,27 +647,29 @@ var Builtins_http = map[string]*env.Builtin{
 		Argsn:  3,
 		Doc:    "Registers a WebSocket handler for a specific path pattern on the server, upgrading HTTP connections to WebSocket protocol.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			mux, errObj := getServerMux(ps, arg0, "Go-server//Handle-ws")
+			if errObj != nil {
+				return errObj
+			}
 			switch path := arg1.(type) {
 			case env.String:
 				switch handler := arg2.(type) {
 				case env.Function:
-					http.HandleFunc(path.Value, func(w http.ResponseWriter, r *http.Request) {
+					basePS := ps.ForkForGoroutine()
+					mux.HandleFunc(path.Value, func(w http.ResponseWriter, r *http.Request) {
 						conn, _, _, err := ws.UpgradeHTTP(r, w)
 						if err != nil {
-							// WebSocket upgrade failed - cannot return error from HTTP handler
 							return
 						}
 						go func() {
 							defer conn.Close()
-							ps.FailureFlag = false
-							ps.ErrorFlag = false
-							ps.ReturnFlag = false
-							psTemp := env.ProgramState{}
-							err := copier.Copy(&psTemp, &ps)
-							if err != nil {
-								return
-							}
-							evaldo.CallFunctionArgs2(handler, &psTemp, *env.NewNative(psTemp.Idx, conn, "Go-server-websocket"), *env.NewNative(psTemp.Idx, "asd", "Go-server-context"), nil)
+							defer func() {
+								if rec := recover(); rec != nil {
+									fmt.Fprintf(os.Stderr, "Panic in WebSocket handler: %v\n", rec)
+								}
+							}()
+							reqPS := basePS.ForkForGoroutine()
+							evaldo.CallFunctionArgs2(handler, reqPS, *env.NewNative(reqPS.Idx, conn, "Go-server-websocket"), *env.NewNative(reqPS.Idx, "asd", "Go-server-context"), nil)
 						}()
 					})
 					return arg0
@@ -627,6 +885,99 @@ var Builtins_http = map[string]*env.Builtin{
 			default:
 				ps.FailureFlag = true
 				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server-request//method?")
+			}
+		},
+	},
+
+	"Go-server-request//Host?": {
+		Effect: env.EffNone,
+		Argsn:  1,
+		Doc:    "Get Host value (host or host:port) from server request. Go removes Host from Headers?, so use Host? for virtual hosting.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch req := arg0.(type) {
+			case env.Native:
+				return *env.NewString(req.Value.(*http.Request).Host)
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server-request//Host?")
+			}
+		},
+	},
+
+	"Go-server-request//Remote-addr?": {
+		Effect: env.EffNone,
+		Argsn:  1,
+		Doc:    "Get remote client address (IP:port) from server request.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch req := arg0.(type) {
+			case env.Native:
+				return *env.NewString(req.Value.(*http.Request).RemoteAddr)
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server-request//Remote-addr?")
+			}
+		},
+	},
+
+	"Go-server-request//Raw-query?": {
+		Effect: env.EffNone,
+		Argsn:  1,
+		Doc:    "Get raw URL query string (without leading '?') from server request.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch req := arg0.(type) {
+			case env.Native:
+				return *env.NewString(req.Value.(*http.Request).URL.RawQuery)
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server-request//Raw-query?")
+			}
+		},
+	},
+
+	"Go-server-request//Limit-body!": {
+		Effect: env.EffIO,
+		Argsn:  3,
+		Doc:    "Limits the request body to maxBytes using http.MaxBytesReader, so oversized bodies fail cleanly (e.g. HTTP 413).",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			rNat, ok := arg0.(env.Native)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server-request//Limit-body!")
+			}
+			wNat, ok := arg1.(env.Native)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 2, []env.Type{env.NativeType}, "Go-server-request//Limit-body!")
+			}
+			maxObj, ok := arg2.(env.Integer)
+			if !ok {
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 3, []env.Type{env.IntegerType}, "Go-server-request//Limit-body!")
+			}
+			if maxObj.Value > 0 {
+				r := rNat.Value.(*http.Request)
+				w := wNat.Value.(http.ResponseWriter)
+				r.Body = http.MaxBytesReader(w, r.Body, maxObj.Value)
+			}
+			return arg0
+		},
+	},
+
+	"Go-server-request//Cookies?": {
+		Effect: env.EffNone,
+		Argsn:  1,
+		Doc:    "Get all cookies from server request as a Dict of name -> value.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch req := arg0.(type) {
+			case env.Native:
+				cookies := make(map[string]any)
+				for _, c := range req.Value.(*http.Request).Cookies() {
+					cookies[c.Name] = c.Value
+				}
+				return *env.NewDict(cookies)
+			default:
+				ps.FailureFlag = true
+				return evaldo.MakeArgError(ps, 1, []env.Type{env.NativeType}, "Go-server-request//Cookies?")
 			}
 		},
 	},
