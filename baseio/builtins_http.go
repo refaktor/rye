@@ -446,7 +446,7 @@ var Builtins_http = map[string]*env.Builtin{
 				Value:    strField("value"),
 				Path:     strField("path"),
 				HttpOnly: boolField("http-only"),
-				Secure:   boolField("secure"),
+				Secure:   true,
 			}
 			if c.Path == "" {
 				c.Path = "/"
