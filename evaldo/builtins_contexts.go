@@ -2,6 +2,8 @@ package evaldo
 
 import (
 	"fmt"
+	"runtime"
+	"time"
 
 	"github.com/refaktor/rye/env"
 	"github.com/refaktor/rye/util"
@@ -1054,6 +1056,78 @@ var builtins_contexts = map[string]*env.Builtin{
 			ps.OpsCount = 0
 			ps.MaxOps = 0
 			return *env.NewInteger(old)
+		},
+	},
+
+	"with-deadline": {
+		Effect: env.EffIO,
+		Argsn:  2,
+		Doc:    "Evaluates a Block with a wall-clock execution deadline in milliseconds (<= 0 = unlimited), capturing errors like try and restoring the previous deadline on exit.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			ms, ok := arg0.(env.Integer)
+			if !ok {
+				ps.ErrorFlag = true
+				return MakeArgError(ps, 1, []env.Type{env.IntegerType}, "with-deadline")
+			}
+			bloc, ok := arg1.(env.Block)
+			if !ok {
+				ps.ErrorFlag = true
+				return MakeArgError(ps, 2, []env.Type{env.BlockType}, "with-deadline")
+			}
+			oldDeadline := ps.Deadline
+			oldTick := ps.DeadlineTick
+			if ms.Value > 0 {
+				newDeadline := time.Now().UnixNano() + ms.Value*int64(time.Millisecond)
+				if oldDeadline <= 0 || newDeadline < oldDeadline {
+					ps.Deadline = newDeadline
+					ps.DeadlineTick = 0
+				}
+			}
+			ser := ps.Ser
+			ps.Ser = bloc.Series
+			oldInErr := ps.InErrHandler
+			ps.InErrHandler = true
+			Eval(ps)
+			ps.InErrHandler = oldInErr
+			ps.Deadline = oldDeadline
+			ps.DeadlineTick = oldTick
+			ps.ReturnFlag = false
+			ps.ErrorFlag = false
+			ps.FailureFlag = false
+			ps.Ser = ser
+			return ps.Res
+		},
+	},
+
+	"optimize-block!": {
+		Effect: env.EffNone,
+		Argsn:  1,
+		Doc:    "Pre-resolves builtin word references in a Block into CachedBuiltin objects (call once at compile time before sharing across goroutines).",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			switch bloc := arg0.(type) {
+			case env.Block:
+				resolveBuiltinsInBlock(ps, &bloc)
+				return bloc
+			default:
+				return MakeArgError(ps, 1, []env.Type{env.BlockType}, "optimize-block!")
+			}
+		},
+	},
+
+	"runtime-stats?": {
+		Effect: env.EffInput,
+		Argsn:  0,
+		Doc:    "Returns a Dict of Go runtime stats: goroutines, alloc-bytes, heap-inuse, sys-bytes, num-gc.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			d := make(map[string]any, 5)
+			d["goroutines"] = *env.NewInteger(int64(runtime.NumGoroutine()))
+			d["alloc-bytes"] = *env.NewInteger(int64(ms.Alloc))
+			d["heap-inuse"] = *env.NewInteger(int64(ms.HeapInuse))
+			d["sys-bytes"] = *env.NewInteger(int64(ms.Sys))
+			d["num-gc"] = *env.NewInteger(int64(ms.NumGC))
+			return *env.NewDict(d)
 		},
 	},
 

@@ -104,6 +104,11 @@ func EvalBlockInj_Rye2(ps *env.ProgramState, inj env.Object, injnow bool) {
 				return
 			}
 		}
+		if ps.CheckDeadline() {
+			ps.ErrorFlag = true
+			ps.Res = env.NewError2(503, "Execution timeout: exceeded deadline.")
+			return
+		}
 		injnow = EvalExpressionInj(ps, inj, injnow)
 		if ps.Injnow {
 			if ps.Inj != nil {
@@ -1674,6 +1679,7 @@ func initFunctionCallState(child *env.ProgramState, fn env.Function, parent *env
 		MaxCallDepth:   parent.MaxCallDepth,
 		MaxOps:         parent.MaxOps,
 		OpsCount:       parent.OpsCount,
+		Deadline:       parent.Deadline,
 	}
 	child.Ser.SetPos(0)
 	return child

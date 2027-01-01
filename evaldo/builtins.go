@@ -2800,6 +2800,7 @@ func RegisterBaseBuiltins(ps *env.ProgramState) {
 	RegisterBuiltins2(builtins_functions, ps, "base")
 	RegisterBuiltins2(builtins_effects, ps, "base")
 	RegisterBuiltins2(builtins_tasks, ps, "base")
+	RegisterBuiltins2(Builtins_sync_store, ps, "base")
 
 	// Moved from batteries: core error handling and validation/table builtins
 	RegisterBuiltins2(Builtins_error_creation, ps, "error-creation")

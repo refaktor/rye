@@ -185,23 +185,7 @@ var Builtins_os = map[string]*env.Builtin{
 		Argsn:  1,
 		Doc:    "Creates a new directory.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			switch path := arg0.(type) {
-			case env.Uri:
-				newDir := resolvePath(ps.WorkingPath, path.GetPath())
-				/*fmt.Println("-----------------------------")
-				fmt.Println(filepath.Dir(ps.WorkingPath))
-				fmt.Println(ps.WorkingPath)
-				fmt.Println(path.GetPath())
-				fmt.Println(newDir)*/
-				err := os.Mkdir(newDir, 0755) // Create directory with permissions 0755
-				if err != nil {
-					return evaldo.MakeBuiltinError(ps, "Error creating directory: "+err.Error(), "mkdir")
-				} else {
-					return arg0
-				}
-			default:
-				return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, "mkdir")
-			}
+			return mkdirPath(ps, arg0, false, "mkdir")
 		},
 	},
 
@@ -1361,17 +1345,21 @@ var Builtins_os = map[string]*env.Builtin{
 		Argsn:  1,
 		Doc:    "Creates a directory and any necessary parent directories.",
 		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
-			switch path := arg0.(type) {
-			case env.Uri:
-				dirPath := resolvePath(ps.WorkingPath, path.GetPath())
-				err := os.MkdirAll(dirPath, 0755)
-				if err != nil {
-					return evaldo.MakeBuiltinError(ps, "Error creating directory: "+err.Error(), "mkdir-p")
-				}
-				return arg0
-			default:
-				return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType}, "mkdir-p")
-			}
+			return mkdirPath(ps, arg0, true, "mkdir-p")
+		},
+	},
+
+	// Args:
+	// * path: uri or string representing directory path to create (and parents)
+	// Returns:
+	// * path arg if successful
+	// Tags: #file #directory
+	"mkdir-all": {
+		Effect: env.EffOutput,
+		Argsn:  1,
+		Doc:    "Creates a directory and any necessary parent directories.",
+		Fn: func(ps *env.ProgramState, arg0 env.Object, arg1 env.Object, arg2 env.Object, arg3 env.Object, arg4 env.Object) env.Object {
+			return mkdirPath(ps, arg0, true, "mkdir-all")
 		},
 	},
 
@@ -2620,6 +2608,31 @@ func resolvePath(workingPath, path string) string {
 		return path
 	}
 	return filepath.Join(workingPath, path)
+}
+
+// mkdirPath resolves a path argument (a file URI or a plain string) and creates
+// a directory, optionally creating parent directories. It returns the original
+// argument on success so the call can be chained.
+func mkdirPath(ps *env.ProgramState, arg0 env.Object, recursive bool, name string) env.Object {
+	var p string
+	switch v := arg0.(type) {
+	case env.Uri:
+		p = resolvePath(ps.WorkingPath, v.GetPath())
+	case env.String:
+		p = resolvePath(ps.WorkingPath, v.Value)
+	default:
+		return evaldo.MakeArgError(ps, 1, []env.Type{env.UriType, env.StringType}, name)
+	}
+	var err error
+	if recursive {
+		err = os.MkdirAll(p, 0755)
+	} else {
+		err = os.Mkdir(p, 0755)
+	}
+	if err != nil {
+		return evaldo.MakeBuiltinError(ps, "Error creating directory: "+err.Error(), name)
+	}
+	return arg0
 }
 
 // createTarGz creates a .tar.gz archive from the source path

@@ -430,6 +430,12 @@ var builtins_iteration = map[string]*env.Builtin{
 						ps.Ser = ser
 						return *env.NewError("Operation interrupted by user")
 					}
+					if ps.CheckDeadline() {
+						ps.ErrorFlag = true
+						ps.Ser = ser
+						ps.Res = env.NewError2(503, "Execution timeout: exceeded deadline.")
+						return ps.Res
+					}
 					EvalBlockInj(ps, env.NewInteger(int64(i)), true)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "forever")
 					if ps.ErrorFlag || ps.FailureFlag {
@@ -480,6 +486,12 @@ var builtins_iteration = map[string]*env.Builtin{
 						ps.InterruptFlag = false // Reset the flag
 						ps.Ser = ser
 						return *env.NewError("Operation interrupted by user")
+					}
+					if ps.CheckDeadline() {
+						ps.ErrorFlag = true
+						ps.Ser = ser
+						ps.Res = env.NewError2(503, "Execution timeout: exceeded deadline.")
+						return ps.Res
 					}
 					EvalBlockInj(ps, arg0, true)
 					MaybeDisplayFailureOrError(ps, ps.Idx, "forever\\with")
@@ -2015,6 +2027,12 @@ var builtins_iteration = map[string]*env.Builtin{
 							ps.InterruptFlag = false // Reset the flag
 							ps.Ser = ser
 							return *env.NewError("Operation interrupted by user")
+						}
+						if ps.CheckDeadline() {
+							ps.ErrorFlag = true
+							ps.Ser = ser
+							ps.Res = env.NewError2(503, "Execution timeout: exceeded deadline.")
+							return ps.Res
 						}
 
 						// Evaluate the condition block
