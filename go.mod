@@ -7,7 +7,7 @@ retract v0.0.11 // Published accidentally with a bug
 // replace github.com/refaktor/keyboard => ../keyboard
 
 require (
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/GianlucaP106/gotmux v0.5.0
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.1
 	github.com/PuerkitoBio/goquery v1.14.0
