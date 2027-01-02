@@ -9,7 +9,7 @@ retract v0.0.11 // Published accidentally with a bug
 require (
 	filippo.io/age v1.4.0
 	github.com/GianlucaP106/gotmux v0.5.0
-	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.1
+	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.3
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/atotto/clipboard v0.1.4
 	github.com/aws/aws-sdk-go-v2 v1.51.4
@@ -85,7 +85,7 @@ require (
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	filippo.io/hpke v0.4.0 // indirect
-	github.com/JohannesKaufmann/dom v0.2.0 // indirect
+	github.com/JohannesKaufmann/dom v0.3.2 // indirect
 	github.com/RoaringBitmap/roaring/v2 v2.14.5 // indirect
 	github.com/akutz/memconn v0.1.0 // indirect
 	github.com/andybalholm/cascadia v1.3.5 // indirect
