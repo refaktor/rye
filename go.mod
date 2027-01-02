@@ -48,7 +48,7 @@ require (
 	github.com/kopoli/go-terminal-size v0.0.0-20170219200355-5c97524c8b54
 	github.com/landlock-lsm/go-landlock v0.11.2
 	github.com/lib/pq v1.12.3
-	github.com/mattn/go-runewidth v0.0.31
+	github.com/mattn/go-runewidth v0.0.34
 	github.com/mhale/smtpd v0.8.3
 	github.com/mrz1836/postmark v1.9.6
 	github.com/muesli/reflow v0.3.0
