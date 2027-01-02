@@ -76,7 +76,7 @@ require (
 	gopkg.in/headzoo/surf.v1 v1.0.1
 	gopkg.in/yaml.v3 v3.0.1
 	software.sslmate.com/src/go-pkcs12 v0.8.0
-	tailscale.com v1.106.1
+	tailscale.com v1.106.8
 )
 
 require (
