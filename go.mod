@@ -52,7 +52,7 @@ require (
 	github.com/mhale/smtpd v0.8.3
 	github.com/mrz1836/postmark v1.9.6
 	github.com/muesli/reflow v0.3.0
-	github.com/ollama/ollama v0.40.19
+	github.com/ollama/ollama v0.40.26
 	github.com/openai/openai-go v1.12.0
 	github.com/oschwald/geoip2-golang v1.13.0
 	github.com/pkg/term v1.2.0-beta.2.0.20211217091447-1a4a3b719465
@@ -107,7 +107,7 @@ require (
 	github.com/aws/smithy-go v1.33.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
-	github.com/bits-and-blooms/bitset v1.24.2 // indirect
+	github.com/bits-and-blooms/bitset v1.24.6 // indirect
 	github.com/blevesearch/geo v0.2.6 // indirect
 	github.com/blevesearch/go-faiss v1.1.5 // indirect
 	github.com/blevesearch/go-porterstemmer v1.0.3 // indirect
